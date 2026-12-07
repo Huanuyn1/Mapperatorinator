@@ -79,7 +79,7 @@ def parse_osu(path: Path) -> Chart:
         if line.startswith("["):
             section = line.strip("[]")
             continue
-        if section == "General" and line.startswith("CircleSize:"):
+        if section == "Difficulty" and line.startswith("CircleSize:"):
             keycount = int(float(line.split(":", 1)[1]))
         elif section == "Metadata":
             if line.startswith("Title:"):
@@ -102,12 +102,12 @@ def parse_osu(path: Path) -> Chart:
                 except (ValueError, IndexError):
                     end = time_ms
             if keycount is None:
-                raise ValueError("缺少 CircleSize（[General] 段），无法确定键数")
+                raise ValueError("缺少 CircleSize（[Difficulty] 段），无法确定键数")
             column = min(max(x * keycount // 512, 0), keycount - 1)
             notes.append(Note(column=column, start=time_ms, end=max(end, time_ms)))
 
     if keycount is None:
-        raise ValueError("缺少 CircleSize（[General] 段），无法确定键数")
+        raise ValueError("缺少 CircleSize（[Difficulty] 段），无法确定键数")
     notes.sort(key=lambda n: (n.start, n.column))
     return Chart(keycount=keycount, notes=notes, title=title, version=version)
 

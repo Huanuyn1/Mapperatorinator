@@ -18,18 +18,36 @@ echo "== 2/4 安装依赖 =="
 # CPU 版 torch：服务器 GPU 被 Strata 占满，先走 CPU 冒烟。
 # pytorch 官方 cpu 源在国内可达性差时，退回 USTC pypi 源里的 CUDA 版（大但能用）。
 TORCH_INDEX="https://download.pytorch.org/whl/cpu"
-PYPI_INDEX="https://mirrors.ustc.edu.cn/pypi/simple"
+# USTC 偶发 429，准备多个镜像轮着试
+PYPI_MIRRORS=(
+    "https://mirrors.ustc.edu.cn/pypi/simple"
+    "https://mirrors.aliyun.com/pypi/simple/"
+    "https://pypi.tuna.tsinghua.edu.cn/simple"
+)
+PYPI_INDEX="${PYPI_MIRRORS[0]}"
+
+uv_install() {
+    local i
+    for i in "${!PYPI_MIRRORS[@]}"; do
+        if uv pip install --python "$PY" --index-url "${PYPI_MIRRORS[$i]}" "$@"; then
+            return 0
+        fi
+        echo "镜像 ${PYPI_MIRRORS[$i]} 失败，换下一个" >&2
+        sleep 5
+    done
+    return 1
+}
 
 if ! "$PY" -c "import torch" 2>/dev/null; then
     if curl -sf -o /dev/null --max-time 10 "$TORCH_INDEX/"; then
-        uv pip install --python "$PY" --index-url "$TORCH_INDEX" torch
+        uv pip install --python "$PY" --index-url "$TORCH_INDEX" torch torchaudio
     else
         echo "pytorch cpu 源不可达，改用 USTC pypi（CUDA 版 torch，体积大）"
-        uv pip install --python "$PY" --index-url "$PYPI_INDEX" torch
+        uv pip install --python "$PY" --index-url "$PYPI_INDEX" torch torchaudio
     fi
 fi
 
-uv pip install --python "$PY" --index-url "$PYPI_INDEX" \
+uv_install \
     "transformers==4.57.3" "accelerate==1.12.0" "hydra-core==1.3.2" \
     "einops==0.8.1" "numpy" "scipy" "pandas" "pydub==0.25.1" "tqdm" \
     "huggingface-hub==0.36.2" "hf-xet==1.4.2" "datasets==4.8.3" "wandb" \
@@ -38,7 +56,7 @@ uv pip install --python "$PY" --index-url "$PYPI_INDEX" \
 
 # slider 是作者的 GitHub fork，服务器访问 GitHub 不稳，用本地 rsync 过去的副本
 if ! "$PY" -c "import slider" 2>/dev/null; then
-    uv pip install --python "$PY" --index-url "$PYPI_INDEX" "$BASE/slider"
+    uv_install "$BASE/slider"
 fi
 
 echo "== 3/4 下载模型权重（hf-mirror）=="
