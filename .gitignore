@@ -11,3 +11,5 @@ test_inference_mai_mod.py
 *.lck
 .env
 .vscode
+# 后端任务产物
+data/jobs/

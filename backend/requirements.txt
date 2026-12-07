@@ -1,0 +1,4 @@
+# 在仓库根 requirements.txt 之外，后端额外需要的包
+fastapi>=0.115
+uvicorn[standard]>=0.30
+python-multipart>=0.0.9
