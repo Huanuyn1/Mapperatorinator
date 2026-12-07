@@ -156,6 +156,56 @@ def check(chart: Chart, max_fingers: int = 2) -> list[Violation]:
     return violations
 
 
+def thumb_strain(chart: Chart) -> dict:
+    """双拇指手速压力：触点合规不等于拇指跟得上，玩家实测反馈后补充。
+
+    阈值是启发式起点，后续按真机试打校准：
+    - 同轨相邻两键 < 120ms：同指连打（jack），双拇指很难；
+    - 相邻双押间隔 < 250ms：两手持续同步，容易崩；
+    - 任意 5 秒滑窗密度 > 6 键/秒：超出双拇指舒适区（四指谱常见 8~11/s）；
+    - 相邻键跨 3 轨（0↔3）且间隔 < 150ms：单拇指大跳。
+    """
+    notes = sorted(chart.notes, key=lambda n: (n.start, n.column))
+    jacks, chord_runs, jumps = [], [], []
+    by_col: dict[int, list[Note]] = {}
+    for n in notes:
+        by_col.setdefault(n.column, []).append(n)
+    for col, ns in by_col.items():
+        for a, b in zip(ns, ns[1:]):
+            gap = b.start - a.start
+            if gap < 120:
+                jacks.append({"time_ms": b.start, "column": col, "gap_ms": gap})
+
+    times = sorted({n.start for n in notes})
+    chord_times = [t for t in times if sum(1 for n in notes if n.start == t) >= 2]
+    for a, b in zip(chord_times, chord_times[1:]):
+        if b - a < 250:
+            chord_runs.append({"time_ms": b, "gap_ms": b - a})
+
+    for a, b in zip(notes, notes[1:]):
+        gap = b.start - a.start
+        if 0 < gap < 150 and abs(a.column - b.column) >= 3:
+            jumps.append({"time_ms": b.start, "from": a.column, "to": b.column,
+                          "gap_ms": gap})
+
+    worst_window = {"start_ms": 0, "nps": 0.0}
+    if times:
+        import bisect
+        for t in times:
+            cnt = bisect.bisect_right(times, t + 5000) - bisect.bisect_left(times, t)
+            nps = cnt / 5.0
+            if nps > worst_window["nps"]:
+                worst_window = {"start_ms": t, "nps": round(nps, 1)}
+
+    return {
+        "jack_count": len(jacks), "jacks": jacks[:50],
+        "fast_chord_run_count": len(chord_runs), "chord_runs": chord_runs[:50],
+        "wide_jump_count": len(jumps), "wide_jumps": jumps[:50],
+        "peak_5s_nps": worst_window,
+        "peak_over_thumb_budget": worst_window["nps"] > 6.0,
+    }
+
+
 def summarize(chart: Chart, violations: list[Violation]) -> dict:
     errors = [v for v in violations if v.severity == "error"]
     warnings = [v for v in violations if v.severity == "warning"]
@@ -167,6 +217,7 @@ def summarize(chart: Chart, violations: list[Violation]) -> dict:
         "hold_count": sum(1 for n in chart.notes if n.is_hold),
         "error_count": len(errors),
         "warning_count": len(warnings),
+        "thumb_strain": thumb_strain(chart),
         "violations": [
             {
                 "time_ms": v.time,
@@ -225,6 +276,16 @@ def main(argv: list[str] | None = None) -> int:
         args.json.write_text(json.dumps(report, ensure_ascii=False, indent=2),
                              encoding="utf-8")
         print(f"报告已写入 {args.json}")
+
+    strain = report["thumb_strain"]
+    print(f"拇指压力: 峰值 {strain['peak_5s_nps']['nps']}/s "
+          f"(5s 滑窗, @{strain['peak_5s_nps']['start_ms']/1000:.0f}s), "
+          f"同指连打 {strain['jack_count']}, "
+          f"连续双押 {strain['fast_chord_run_count']}, "
+          f"大跳 {strain['wide_jump_count']}")
+    if strain["peak_over_thumb_budget"]:
+        print("  提示: 峰值密度超过双拇指舒适区(6/s)，"
+              "触点合规不代表手速跟得上，考虑降低目标难度重新生成")
 
     return 1 if errors else 0
 
