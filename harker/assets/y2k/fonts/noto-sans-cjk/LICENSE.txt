@@ -1,0 +1,5 @@
+The glyph atlases in this directory are baked by tools/bake_font_atlas.py from
+Noto Sans CJK SC Bold (https://github.com/notofonts/noto-cjk), which is licensed
+under the SIL Open Font License, Version 1.1
+(https://openfontlicense.org). The atlases are derivatives and are distributed
+under the same licence. The font itself is not included here.

@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>harker — 终端文本设计稿 2026-12-09</title>
+<style>
+  @font-face { font-family: "Departure Mono"; src: url("../../../assets/y2k/fonts/departure-mono/DepartureMono-Regular.otf"); }
+  :root {
+    --bg: #070a15; --surface: #0c1020; --surface2: #131832; --border: #242d4c;
+    --fg: #d8e4f2; --soft: #94a7c4; --muted: #576a8c;
+    --amber: #ffb454; --mint: #46e8c0; --red: #ff6a7a; --white: #fff6e6;
+    --lane0: #46e8c0; --lane1: #5ca8ff; --lane2: #ffb454; --lane3: #ff5cd0;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #020308; color: var(--fg);
+         font-family: "Departure Mono", "Noto Sans Mono CJK SC", "Noto Sans CJK SC", monospace; }
+  nav { position: sticky; top: 0; z-index: 5; display: flex; gap: 8px; flex-wrap: wrap; padding: 10px 16px;
+        background: #020308ee; border-bottom: 1px solid var(--border); font-size: 15px; }
+  nav button { font: inherit; color: var(--soft); background: var(--surface); border: 1px solid var(--border);
+               padding: 4px 12px; cursor: pointer; }
+  nav button.on { color: var(--bg); background: linear-gradient(90deg, var(--amber), var(--mint)); border-color: transparent; }
+  .screen { position: relative; width: 1280px; height: 720px; margin: 20px auto; background: var(--bg);
+            overflow: hidden; display: none; font-size: 28px; line-height: 28px; }
+  .screen.on { display: block; }
+  /* 背景：细网格 + 两团柔光 */
+  .screen::before { content: ""; position: absolute; inset: 0;
+    background-image: linear-gradient(#92acff0e 1px, transparent 1px), linear-gradient(90deg, #92acff0e 1px, transparent 1px);
+    background-size: 56px 56px; }
+  .glow-a, .glow-b { position: absolute; border-radius: 50%; }
+  .glow-a { left: -330px; top: -430px; width: 1370px; height: 1370px; background: radial-gradient(closest-side, #ffa44c1c, transparent); }
+  .glow-b { right: -370px; bottom: -470px; width: 1220px; height: 1220px; background: radial-gradient(closest-side, #46e8c014, transparent); }
+  .t { position: absolute; white-space: pre; height: 1em; line-height: 1em; overflow: hidden; }
+  .fg { color: var(--fg); } .so { color: var(--soft); } .mu { color: var(--muted); } .bd { color: var(--border); }
+  .am { color: var(--amber); } .mi { color: var(--mint); } .rd { color: var(--red); } .wh { color: var(--white); }
+  .bk { color: var(--bg); }
+  .l0 { color: var(--lane0); } .l1 { color: var(--lane1); } .l2 { color: var(--lane2); } .l3 { color: var(--lane3); }
+  p.note { width: 1280px; margin: 0 auto 40px; color: var(--soft); font-size: 15px; line-height: 1.6; }
+  .bare nav, .bare p.note { display: none; }
+  .bare .screen { margin: 0; }
+</style>
+</head>
+<body>
+<nav id="tabs"></nav>
+<p class="note">设计稿，不是程序截图。画布 1280×720。菜单类屏幕是 91 列 × 25 行的字符网格（等宽字体放大两倍，14×28 一格），打歌画面是 182 × 51（7×14 一格）。每一屏都是脚本用 put(列, 行, 文字) 画出来的，和程序里的 Term 是同一套接口。</p>
+
+<section class="screen" data-name="主菜单"></section>
+<section class="screen" data-name="选项"></section>
+<section class="screen" data-name="软盘库"></section>
+<section class="screen" data-name="改键台"></section>
+<section class="screen" data-name="载入"></section>
+<section class="screen" data-name="暂停"></section>
+<section class="screen" data-name="结算"></section>
+<section class="screen" data-name="碎裂"></section>
+<section class="screen" data-name="打歌"></section>
+
+<script>
+// ---- 字符网格：和 src/app/ui/term.hpp 同一套接口 --------------------------------
+const esc = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+const cellsOf = t => [...t].reduce((n, ch) => n + (ch.codePointAt(0) > 0x7f ? 2 : 1), 0);
+
+class Term {
+  constructor(el, cols, rows, cw, ch) { this.el = el; this.cols = cols; this.rows = rows; this.cw = cw; this.ch = ch; this.items = []; }
+  // 一行字，第一个字符在第 col 列、第 row 行
+  put(col, row, text, cls = 'fg') { this.items.push({ col, row, text, cls }); }
+  // 居中放在从 col 起的 width 列里
+  centre(col, row, width, text, cls = 'fg') { this.put(col + Math.max(0, (width - Math.min(cellsOf(text), width)) >> 1), row, text, cls); }
+  // 一段色块（反显）；渐变的从 from 到 to
+  inverse(col, row, cols, color) { this.items.push({ block: true, col, row, cols, from: color, to: color }); }
+  gradient(col, row, cols, from, to) { this.items.push({ block: true, col, row, cols, from, to }); }
+  // 制表符边框
+  frame(col, row, cols, rows, cls = 'bd') {
+    const inner = (cols - 2) >> 1;
+    this.put(col, row, '┌' + '─'.repeat(inner) + '┐', cls);
+    for (let r = 1; r + 1 < rows; r++) { this.put(col, row + r, '│', cls); this.put(col + cols - 2, row + r, '│', cls); }
+    this.put(col, row + rows - 1, '└' + '─'.repeat(inner) + '┘', cls);
+  }
+  // 方块进度条
+  bar(col, row, cols, fraction, on = 'am', off = 'bd') {
+    const cells = cols >> 1, full = Math.round(cells * Math.min(Math.max(fraction, 0), 1));
+    this.put(col, row, '█'.repeat(full), on);
+    this.put(col + full * 2, row, '░'.repeat(cells - full), off);
+  }
+  // 一个任意颜色的方块（像素坐标）
+  box(x, y, w, h, color, extra = '') { this.items.push({ x, y, w, h, color, extra }); }
+  render() {
+    const { cw, ch } = this;
+    let html = '<div class="glow-a"></div><div class="glow-b"></div>';
+    for (const it of this.items) {
+      if (it.block) {
+        html += `<div style="position:absolute;left:${it.col * cw}px;top:${it.row * ch}px;width:${it.cols * cw}px;height:${ch}px;background:linear-gradient(90deg,${it.from},${it.to})"></div>`;
+      } else if (it.x !== undefined) {
+        html += `<div style="position:absolute;left:${it.x}px;top:${it.y}px;width:${it.w}px;height:${it.h}px;background:${it.color};${it.extra}"></div>`;
+      } else {
+        html += `<span class="t ${it.cls}" style="left:${it.col * cw}px;top:${it.row * ch}px">${esc(it.text)}</span>`;
+      }
+    }
+    this.el.innerHTML = html;
+  }
+}
+
+// ---- 各屏共用的几样 ------------------------------------------------------------
+const AMBER = 'var(--amber)', MINT = 'var(--mint)';
+const CW = 14, CH = 28, COLS = 91, ROWS = 25;
+
+// 底部：提示符（带光标）、分隔线、状态栏
+function prompt(T, cmd) {
+  T.put(3, 22, 'guest@harker:~$', 'am');
+  T.put(19, 22, cmd, 'fg');
+  T.put(20 + cellsOf(cmd), 22, '█', 'am');
+}
+function status(T, path, fx = 'fx:grid') {
+  T.put(1, 23, '─'.repeat(44), 'bd');
+  T.inverse(1, 24, 89, 'var(--surface2)');
+  T.gradient(1, 24, 9, AMBER, MINT);
+  T.put(2, 24, 'harker', 'bk');
+  T.put(12, 24, '~/' + path, 'mi');
+  T.put(30, 24, fx, 'mu');
+  T.put(84, 24, '18:29', 'am');
+}
+// 页标题、标题下的线、右上角的返回
+function header(T, title) {
+  T.put(3, 1, title, 'wh');
+  T.put(3, 2, '─'.repeat(42), 'bd');
+  T.put(74, 1, '[ESC] 返回', 'mi');
+}
+// 面板：一块底色加边框，里面几行字
+function panel(T, col, row, cols, rows, lines, border = 'var(--border)') {
+  T.box(col * CW, row * CH, cols * CW, rows * CH, 'var(--surface)', `border:1px solid ${border}`);
+  lines.forEach(([text, cls], i) => T.put(col + 2, row + 1 + i * 1, text, cls));
+}
+// 按钮：方括号里的文字；选中的是琥珀到薄荷的色块
+function button(T, col, row, cols, label, hot) {
+  if (hot) { T.gradient(col, row, cols, AMBER, MINT); T.centre(col, row, cols, '[ ' + label + ' ]', 'bk'); }
+  else T.centre(col, row, cols, '[ ' + label + ' ]', 'fg');
+}
+
+// 字标：方块字符拼的 HARKER，颜色从琥珀到薄荷
+const LOGO = [
+  '██   ██  ███   ██████  ██   ██ ███████ ███████',
+  '██   ██ ██ ██  ██   ██ ██  ██  ██      ██     ',
+  '███████ ███████ ██████  █████   █████   █████  ',
+  '██   ██ ██   ██ ██   ██ ██  ██  ██      ██     ',
+  '██   ██ ██   ██ ██   ██ ██   ██ ███████ ███████',
+];
+function logo(T, col, row) {
+  const rgb = (a, b, t) => `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * t)).join(',')})`;
+  LOGO.forEach((line, r) => [...line].forEach((ch, c) => {
+    if (ch === '█') T.box((col + c) * CW, (row + r) * CH, CW, CH, rgb([255, 180, 84], [70, 232, 192], c / 51));
+  }));
+}
+
+// ---- 九屏 ------------------------------------------------------------------------
+const SCREENS = {
+  '主菜单'(T) {
+    logo(T, 3, 1);
+    T.put(3, 7, '// four-key rhythm terminal', 'so');
+    T.put(84, 7, 'v1.0', 'mu');
+    T.put(3, 8, '─'.repeat(42), 'bd');
+    T.gradient(3, 10, 26, AMBER, MINT);
+    T.put(4, 10, '> [1] PLAY', 'bk');
+    T.put(4, 12, '  [2]', 'mu'); T.put(8, 12, 'OPTIONS', 'fg');
+    T.put(4, 14, '  [3]', 'mu'); T.put(8, 14, 'LIBRARY', 'fg');
+    T.put(4, 16, '  [4]', 'mu'); T.put(8, 16, 'QUIT', 'fg');
+    panel(T, 55, 10, 32, 5, [['in the drive', 'am'], ['demo.osz', 'fg'], ['chart  yes    keys  D F J K', 'so']]);
+    T.put(3, 19, 'up/down select   enter run   1-4 jump   esc quit', 'mu');
+    prompt(T, './menu');
+    status(T, 'menu');
+  },
+  '选项'(T) {
+    header(T, 'OPTIONS');
+    const sliders = [['MASTER VOLUME', 0.80, '80 %'], ['MUSIC VOLUME', 1.0, '100 %'], ['HIT SOUND VOLUME', 0.70, '70 %'],
+                     ['SCROLL SPEED', 0.2, '1.0 x'], ['OFFSET CALIBRATION', 0.5, '+0 ms']];
+    sliders.forEach(([name, f, value], i) => {
+      const row = 4 + i * 2;
+      T.put(3, row, i === 0 ? '>' : ' ', 'am');
+      T.put(5, row, name, 'fg');
+      T.put(56, row, '[', 'bd'); T.bar(57, row, 22, f); T.put(79, row, ']', 'bd');
+      T.put(81, row, value, 'mi');
+    });
+    T.put(5, 14, '[ ] FULLSCREEN', 'fg');
+    T.put(5, 15, '[x] SHOW FPS', 'fg');
+    T.put(5, 17, 'NOTES', 'so'); T.put(16, 17, '(*) NORMAL', 'fg'); T.put(38, 17, '( ) HIDDEN', 'so');
+    T.put(5, 18, 'LANGUAGE', 'so'); T.put(16, 18, '( ) ENGLISH', 'so'); T.put(38, 18, '(*) 中文', 'fg');
+    button(T, 3, 21, 22, 'KEY BINDINGS', true);
+    button(T, 27, 21, 22, 'RESTORE DEFAULTS', false);
+    button(T, 51, 21, 22, 'CALIBRATE OFFSET', false);
+    prompt(T, './options --set');
+    status(T, 'options');
+  },
+  '软盘库'(T) {
+    header(T, 'LIBRARY');
+    const disks = [['01 intro', 1], ['02 verse', 0], ['03 chorus', 0], ['04 bridge', 1], ['05 outro', 0],
+                   ['06 interlude', 1], ['07 reprise', 0], ['08 coda', 1]];
+    disks.forEach(([name, chart], i) => {
+      const row = 5 + i, selected = i === 0;
+      const text = (selected ? '> ' : '  ') + name;
+      if (selected) { T.gradient(3, row, 46, AMBER, MINT); T.put(3, row, text, 'bk'); }
+      else T.put(3, row, text, 'fg');
+      if (chart) T.put(43, row, '*', selected ? 'bk' : 'am');
+    });
+    panel(T, 56, 5, 31, 5, [['01 intro', 'am'], ['package   .osz', 'so'], ['chart     yes', 'so'], ['keys      D F J K', 'mi']]);
+    T.put(3, 15, '[', 'bd'); T.bar(4, 15, 40, 0.5); T.put(44, 15, ']', 'bd');
+    T.put(46, 15, '1 / 2', 'mi');
+    button(T, 3, 19, 17, 'ERASE CHART', false);
+    button(T, 22, 19, 17, 'DELETE DISK', false);
+    button(T, 57, 19, 10, 'PREV', false);
+    button(T, 69, 19, 10, 'NEXT', false);
+    prompt(T, './ls music/');
+    status(T, 'library');
+  },
+  '改键台'(T) {
+    header(T, 'KEY BINDINGS');
+    ['D', 'F', 'J', 'K'].forEach((key, i) => {
+      const col = 18 + i * 14;
+      T.frame(col, 9, 10, 5, 'l' + i);
+      T.centre(col + 1, 11, 8, key, 'l' + i);
+    });
+    T.put(18, 9 - 1, ' ', 'fg');
+    T.put(3, 16, 'tap a key cap, then press the key', 'so');
+    T.put(3, 18, 'touch screens have no keys to press: bind them in harker.conf', 'mu');
+    prompt(T, './keymap');
+    status(T, 'keys');
+  },
+  '载入'(T) {
+    header(T, 'GENERATING');
+    T.put(5, 6, '君の名は', 'fg');
+    T.put(5, 8, '[', 'bd'); T.bar(6, 8, 80, 0.42); T.put(86, 8, ']', 'bd');
+    T.put(5, 10, 'listening to the audio', 'mi');
+    T.put(5, 12, 'a loose .wav gets a chart made for it, and is replaced by a .osz', 'so');
+    button(T, 5, 15, 18, 'CANCEL', false);
+    prompt(T, './load');
+    status(T, 'loading');
+  },
+  '暂停'(T) {
+    panel(T, 24, 5, 44, 15, [['PAUSED', 'am'], ['', 'fg'], ['the song is waiting', 'so'], ['esc carries on', 'so']], AMBER);
+    button(T, 28, 13, 36, 'RESUME', true);
+    button(T, 28, 15, 36, 'RESTART', false);
+    button(T, 28, 17, 36, 'MAIN MENU', false);
+    status(T, 'play', 'paused');
+  },
+  '结算'(T) {
+    panel(T, 15, 3, 62, 18, [['RESULT', 'am'], ['', 'fg'], ['0 6 1 2 3 4 5', 'wh'], ['', 'fg']], AMBER);
+    const rows = [['PERFECT', '31', 16, 'am'], ['GREAT', '5', 3, 'am'], ['GOOD', '2', 1, 'am'], ['MISS', '1', 1, 'rd']];
+    rows.forEach(([name, n, cells, cls], i) => {
+      const row = 8 + i;
+      T.put(19, row, name, 'so'); T.put(29, row, n, i === 3 ? 'rd' : 'fg');
+      T.put(33, row, '█'.repeat(cells), cls);
+      T.put(33 + cells * 2, row, '░'.repeat(22 - cells), 'bd');
+    });
+    T.put(19, 13, 'MAX COMBO  23', 'so'); T.put(40, 13, 'ACC 98.2 %', 'mi'); T.put(56, 13, 'MEAN -4.20 ms', 'mi');
+    button(T, 21, 16, 22, 'PLAY AGAIN', true);
+    button(T, 47, 16, 22, 'MAIN MENU', false);
+    status(T, 'result');
+  },
+  '碎裂'(T) {
+    logo(T, 3, 1);
+    T.put(3, 7, '// four-key rhythm terminal', 'so');
+    T.put(84, 7, 'v1.0', 'mu');
+    T.put(3, 8, '─'.repeat(42), 'bd');
+    T.put(4, 12, '  [2]', 'mu'); T.put(8, 12, 'OPTIONS', 'fg');
+    T.put(4, 14, '  [3]', 'mu'); T.put(8, 14, 'LIBRARY', 'fg');
+    T.put(4, 16, '  [4]', 'mu'); T.put(8, 16, 'QUIT', 'fg');
+    panel(T, 55, 10, 32, 5, [['in the drive', 'am'], ['demo.osz', 'fg'], ['chart  yes    keys  D F J K', 'so']]);
+    T.put(3, 19, 'up/down select   enter run   1-4 jump   esc quit', 'mu');
+    prompt(T, './menu');
+    status(T, 'menu');
+    // 刀光：几条斜线穿过整个画面
+    for (const [x, y, w, deg] of [[-40, 292, 1500, -11], [60, 120, 1500, 34], [200, -60, 1400, 81]])
+      T.box(x, y, w, 3, 'var(--white)', `transform:rotate(${deg}deg);transform-origin:0 50%`);
+    // 被切开的两半：琥珀和薄荷，沿刀口错开
+    T.box(42, 296, 210, 28, AMBER, 'clip-path:polygon(0 100%,14px 0,100% 0,calc(100% - 14px) 100%)');
+    T.box(236, 326, 210, 28, MINT, 'clip-path:polygon(0 0,14px 100%,100% 100%,calc(100% - 14px) 0)');
+    T.box(300, 356, 120, 18, AMBER, 'transform:rotate(18deg)');
+    T.box(120, 372, 90, 14, MINT, 'transform:rotate(-24deg)');
+    T.box(420, 318, 70, 12, 'var(--white)', 'transform:rotate(-40deg)');
+  },
+  '打歌'(T) {
+    // 路面：每行一条字符，轨道边线按透视落在不同的列上，横档每 0.25 秒一道
+    const judgeY = 576, fieldTop = 104, far = 0.42, ahead = 560;
+    const vanish = (fieldTop - judgeY * far) / (1 - far), camera = far * ahead / (1 - far);
+    const scaleAt = d => camera / (camera + d);
+    const yOf = d => vanish + (judgeY - vanish) * scaleAt(d);
+    const xOf = (x, d) => 640 + (x - 640) * scaleAt(d);
+    const lanes = [244, 420, 684, 860], LW = 176;
+    const col = x => Math.round(x / 7);
+    for (let r = 8; r < 41; r++) {
+      const y = r * 14 + 7, s = (y - vanish) / (judgeY - vanish), d = camera / s - camera;
+      const cells = new Array(182).fill(' ');
+      for (let k = 0; k < 96; k++) {
+        const rung = k * 140;
+        if (rung > ahead) break;
+        if (Math.floor(yOf(rung) / 14) !== r) continue;
+        for (const lx of lanes) for (let c = col(xOf(lx, d)); c < col(xOf(lx + LW, d)); c++) cells[c] = '─';
+      }
+      for (const lx of lanes) { cells[col(xOf(lx, d))] = '│'; cells[col(xOf(lx + LW, d))] = '│'; }
+      T.put(0, r, cells.join(''), 'bd');
+    }
+    // 判定线、判定带
+    for (const lx of lanes) {
+      const a = col(lx), b = col(lx + LW);
+      T.put(a, 41, '├' + '═'.repeat(b - a - 1) + '┤', 'wh');
+      for (let r = 42; r < 50; r++) { T.put(a, r, '│', 'bd'); T.put(b, r, '│', 'bd'); }
+    }
+    // 音符：色块，近大远小，亮边 / 顶面 / 暗色正面
+    const colors = ['#46e8c0', '#5ca8ff', '#ffb454', '#ff5cd0'];
+    for (const [lane, depth] of [[0, 40], [1, 90], [2, 150], [3, 150], [0, 260], [1, 330], [2, 420], [3, 470], [1, 540], [2, 540]]) {
+      const s = scaleAt(depth), y = yOf(depth), h = 30 * s;
+      const x0 = xOf(lanes[lane] + 10, depth), x1 = xOf(lanes[lane] + LW - 10, depth);
+      T.box(x0, y - h / 2, x1 - x0, Math.max(1, 2 * s), '#ffffffcc');
+      T.box(x0, y - h / 2, x1 - x0, h * 0.62, colors[lane]);
+      T.box(x0, y - h / 2 + h * 0.62, x1 - x0, h * 0.38, colors[lane] + '88');
+    }
+    // 命中瞬间：白色冲击块、判定带闪、碎片、本轨光柱、只在本轨内的刀光
+    const hit = lanes[0];
+    T.box(xOf(hit, 0), yOf(260), LW * scaleAt(260), judgeY - yOf(260), 'linear-gradient(#46e8c000,#46e8c077)');
+    T.box(hit, judgeY - 21, LW, 42, '#fff6e6');
+    for (let r = 42; r < 50; r++) T.put(col(hit) + 1, r, '█'.repeat(11), 'wh');
+    for (const [dx, dy, w, h, rot, c] of [[-30, -34, 60, 14, -20, '#46e8c0'], [40, -52, 46, 12, 35, '#fff6e6'], [90, -26, 54, 12, -8, '#46e8c0'], [130, -44, 30, 10, 50, '#fff6e6']])
+      T.box(hit + 40 + dx, judgeY + dy, w, h, c, `transform:rotate(${rot}deg)`);
+    T.box(hit - 30, judgeY - 8, 300, 3, 'var(--white)', 'transform:rotate(-38deg);transform-origin:0 50%');
+    T.box(hit - 10, judgeY + 4, 280, 3, 'var(--white)', 'transform:rotate(21deg);transform-origin:0 50%');
+    // 左侧面板：分数、准度、四种判定
+    T.put(4, 3, 'SCORE', 'so'); T.put(4, 4, '0612345', 'wh'); T.put(4, 6, 'ACC', 'so'); T.put(4, 7, '98.2 %', 'mi');
+    T.put(4, 10, 'PERFECT', 'so'); T.put(14, 10, '31', 'fg'); T.put(4, 11, 'GREAT', 'so'); T.put(14, 11, ' 5', 'fg');
+    T.put(4, 12, 'GOOD', 'so'); T.put(14, 12, ' 2', 'fg'); T.put(4, 13, 'MISS', 'so'); T.put(14, 13, ' 1', 'rd');
+    // 右侧面板：曲名、时间、进度、连击
+    T.put(148, 3, '夏影 — 君の名は。', 'fg'); T.put(148, 5, '0:03 / 1:00', 'mi');
+    T.put(148, 7, '████████░░░░░░░░', 'am');
+    T.put(148, 10, 'COMBO', 'so'); T.put(148, 11, '17', 'am');
+    // 顶部进度条、边框
+    T.put(2, 1, '█'.repeat(9) + '░'.repeat(80), 'am');
+    T.put(0, 0, '┌' + '─'.repeat(90) + '┐', 'bd'); T.put(0, 50, '└' + '─'.repeat(90) + '┘', 'bd');
+    for (let r = 1; r < 50; r++) { T.put(0, r, '│', 'bd'); T.put(180, r, '│', 'bd'); }
+  },
+};
+
+// ---- 画出来 ----------------------------------------------------------------------
+const tabs = document.getElementById('tabs');
+const screens = [...document.querySelectorAll('.screen')];
+screens.forEach((s, i) => {
+  const big = s.dataset.name !== '打歌';
+  const T = new Term(s, big ? COLS : 182, big ? ROWS : 51, big ? CW : 7, big ? CH : 14);
+  if (!big) s.style.fontSize = '14px';
+  SCREENS[s.dataset.name](T);
+  T.render();
+  const b = document.createElement('button');
+  b.textContent = s.dataset.name;
+  b.onclick = () => { document.querySelectorAll('.on').forEach(e => e.classList.remove('on')); s.classList.add('on'); b.classList.add('on'); };
+  tabs.appendChild(b);
+  if (i === 0) { s.classList.add('on'); b.classList.add('on'); }
+});
+// 地址栏可以指定标签页：#结算 或 #结算,bare（bare：只画那一屏，方便截图）
+const want = decodeURIComponent(location.hash.slice(1)).split(',');
+if (want[0]) {
+  const index = screens.findIndex(s => s.dataset.name === want[0]);
+  if (index >= 0) {
+    document.querySelectorAll('.on').forEach(e => e.classList.remove('on'));
+    screens[index].classList.add('on');
+    tabs.children[index].classList.add('on');
+  }
+}
+if (want.includes('bare')) document.body.classList.add('bare');
+</script>
+</body>
+</html>

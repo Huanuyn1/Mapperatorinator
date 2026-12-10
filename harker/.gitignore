@@ -1,0 +1,24 @@
+build/
+build-*/
+.deps/
+.cache/
+*.o
+*.a
+compile_commands.json
+
+# 本机配置：从 harker.conf.example 复制，游戏运行时也会改写
+harker.conf
+
+# 测试在当前目录留下的临时目录
+harker_config_tests.tmp/
+harker_generator_tests.tmp/
+
+# 编辑器和工具的本地状态
+.claude/worktrees/
+.claude/settings.local.json
+.vscode/
+.idea/
+
+# Python 工具跑出来的字节码
+__pycache__/
+*.pyc

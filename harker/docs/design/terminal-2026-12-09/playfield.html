@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>harker — 打歌画面设计稿（图形版）</title>
+<style>
+  @font-face { font-family: "Departure Mono"; src: url("../../../assets/y2k/fonts/departure-mono/DepartureMono-Regular.otf"); }
+  :root {
+    --bg: #070a15; --surface: #0c1020; --surface2: #131832; --border: #2c3760;
+    --fg: #d8e4f2; --soft: #94a7c4; --muted: #576a8c;
+    --amber: #ffb454; --mint: #46e8c0; --red: #ff6a7a; --white: #fff6e6;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #020308; color: var(--fg);
+         font-family: "Departure Mono", "Noto Sans Mono CJK SC", "Noto Sans CJK SC", monospace; }
+  .screen { position: relative; width: 1280px; height: 720px; background: var(--bg); overflow: hidden; }
+  .screen::before { content: ""; position: absolute; inset: 0;
+    background-image: linear-gradient(#92acff0d 1px, transparent 1px), linear-gradient(90deg, #92acff0d 1px, transparent 1px);
+    background-size: 56px 56px; }
+  .glow-a, .glow-b { position: absolute; border-radius: 50%; }
+  .glow-a { left: -330px; top: -430px; width: 1370px; height: 1370px; background: radial-gradient(closest-side, #ffa44c20, transparent); }
+  .glow-b { right: -370px; bottom: -470px; width: 1220px; height: 1220px; background: radial-gradient(closest-side, #46e8c018, transparent); }
+  /* 两侧面板：2 像素边框、底色、顶上有一条强调线 */
+  .panel { position: absolute; background: #0c1020e6; border: 2px solid var(--border); }
+  .panel::before { content: ""; position: absolute; left: -2px; top: -2px; width: 56px; height: 2px; background: var(--amber); }
+  .label { position: absolute; font-size: 14px; line-height: 14px; color: var(--soft); white-space: pre; }
+  .value { position: absolute; font-size: 28px; line-height: 28px; color: var(--white); white-space: pre; }
+  .big { position: absolute; font-size: 42px; line-height: 42px; color: var(--amber); white-space: pre; }
+</style>
+</head>
+<body>
+<div class="screen" id="play"></div>
+<script>
+(function () {
+  const judgeY = 576, fieldTop = 104, far = 0.42, ahead = 560;
+  const vanish = (fieldTop - judgeY * far) / (1 - far), camera = far * ahead / (1 - far);
+  const sAt = d => camera / (camera + d);
+  const yOf = d => vanish + (judgeY - vanish) * sAt(d);
+  const xOf = (x, d) => 640 + (x - 640) * sAt(d);
+  const lanes = [244, 420, 684, 860], LW = 176;
+  const colors = ['#46e8c0', '#5ca8ff', '#ffb454', '#ff5cd0'];
+  const r1 = v => Math.round(v * 10) / 10;
+
+  let s = `<svg width="1280" height="720" style="position:absolute;left:0;top:0">
+  <defs>
+    <linearGradient id="lane" gradientUnits="userSpaceOnUse" x1="0" y1="104" x2="0" y2="576">
+      <stop offset="0" stop-color="#94a7c4" stop-opacity=".05"/><stop offset="1" stop-color="#d8e4f2" stop-opacity=".13"/></linearGradient>
+    <linearGradient id="edge" gradientUnits="userSpaceOnUse" x1="0" y1="104" x2="0" y2="576">
+      <stop offset="0" stop-color="#94a7c4" stop-opacity=".3"/><stop offset="1" stop-color="#f2f6ff" stop-opacity="1"/></linearGradient>
+    <linearGradient id="band" gradientUnits="userSpaceOnUse" x1="0" y1="576" x2="0" y2="720">
+      <stop offset="0" stop-color="#d8e4f2" stop-opacity=".20"/><stop offset="1" stop-color="#d8e4f2" stop-opacity=".05"/></linearGradient>
+    <linearGradient id="prog" x1="0" x2="1"><stop offset="0" stop-color="#ffb454"/><stop offset="1" stop-color="#46e8c0"/></linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="5" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  </defs>`;
+
+  // 轨道：玻璃质感的梯形，越近越亮；判定线以下是拇指停的判定带
+  for (const lx of lanes) {
+    s += `<polygon points="${r1(xOf(lx, ahead))},${fieldTop} ${r1(xOf(lx + LW, ahead))},${fieldTop} ${lx + LW},${judgeY} ${lx},${judgeY}" fill="url(#lane)"/>`;
+    s += `<rect x="${lx}" y="${judgeY}" width="${LW}" height="${720 - judgeY}" fill="url(#band)"/>`;
+  }
+  // 横档：每 0.25 秒一道，越近越粗越亮
+  for (let k = 1; k < 96; k++) {
+    const d = k * 140;
+    if (d > ahead) break;
+    const sc = sAt(d), y = r1(yOf(d));
+    for (const lx of lanes)
+      s += `<line x1="${r1(xOf(lx, d))}" y1="${y}" x2="${r1(xOf(lx + LW, d))}" y2="${y}" stroke="#94a7c4" stroke-opacity="${r1(0.14 + 0.42 * sc)}" stroke-width="${r1(1.5 + 3.5 * sc)}"/>`;
+  }
+  // 轨道边线：3 像素，带辉光；远端一条封口线
+  for (const lx of lanes)
+    for (const x of [lx, lx + LW])
+      s += `<line x1="${r1(xOf(x, ahead))}" y1="${fieldTop}" x2="${x}" y2="${judgeY}" stroke="url(#edge)" stroke-width="3" filter="url(#glow)"/>`;
+  s += `<line x1="${r1(xOf(lanes[0], ahead))}" y1="${fieldTop}" x2="${r1(xOf(lanes[3] + LW, ahead))}" y2="${fieldTop}" stroke="#94a7c4" stroke-opacity=".5" stroke-width="2"/>`;
+
+  // 命中瞬间（第一轨）：光柱、判定带闪、碎片、冲击块、刀光
+  const hit = lanes[0], hc = colors[0];
+  s += `<polygon points="${r1(xOf(hit, 280))},${r1(yOf(280))} ${r1(xOf(hit + LW, 280))},${r1(yOf(280))} ${hit + LW},${judgeY} ${hit},${judgeY}" fill="${hc}" opacity=".22" filter="url(#glow)"/>`;
+  s += `<rect x="${hit}" y="${judgeY}" width="${LW}" height="${720 - judgeY}" fill="#fff6e6" opacity=".55"/>`;
+  for (const [dx, dy, w, h, rot, c] of [[-34, -40, 64, 16, -20, hc], [44, -58, 50, 14, 35, '#fff6e6'], [96, -30, 58, 14, -8, hc], [136, -50, 34, 12, 50, '#fff6e6'], [10, -70, 26, 10, 70, hc]])
+    s += `<rect x="${hit + 40 + dx}" y="${judgeY + dy}" width="${w}" height="${h}" fill="${c}" transform="rotate(${rot} ${hit + 40 + dx + w / 2} ${judgeY + dy + h / 2})" filter="url(#glow)"/>`;
+  for (const [x, y, len, deg] of [[hit - 30, judgeY - 8, 300, -38], [hit - 10, judgeY + 6, 280, 21]])
+    s += `<line x1="${x}" y1="${y}" x2="${r1(x + len * Math.cos(deg * Math.PI / 180))}" y2="${r1(y + len * Math.sin(deg * Math.PI / 180))}" stroke="#fff6e6" stroke-width="3" filter="url(#glow)"/>`;
+
+  // 音符：立体色块——外发光、白色高光边、顶面、暗色正面
+  const notes = [[0, 44], [1, 96], [2, 150], [3, 150], [0, 262], [1, 334], [2, 420], [3, 468], [1, 540], [2, 540]];
+  for (const [lane, d] of notes) {
+    const sc = sAt(d), y = yOf(d), h = 30 * sc, x0 = xOf(lanes[lane] + 10, d), w = (LW - 20) * sc, c = colors[lane];
+    s += `<rect x="${r1(x0 - 5)}" y="${r1(y - h / 2 - 5)}" width="${r1(w + 10)}" height="${r1(h + 10)}" fill="${c}" opacity=".30" filter="url(#glow)"/>`;
+    s += `<rect x="${r1(x0)}" y="${r1(y - h / 2)}" width="${r1(w)}" height="${r1(h)}" fill="${c}"/>`;
+    s += `<rect x="${r1(x0)}" y="${r1(y - h / 2 + h * 0.62)}" width="${r1(w)}" height="${r1(h * 0.38)}" fill="#05070f" opacity=".42"/>`;
+    s += `<rect x="${r1(x0)}" y="${r1(y - h / 2)}" width="${r1(w)}" height="${r1(Math.max(2, h * 0.14))}" fill="#ffffff" opacity=".75"/>`;
+  }
+  // 冲击块盖在这一轨的判定线上
+  s += `<rect x="${hit}" y="${judgeY - 21}" width="${LW}" height="42" fill="#fff6e6" filter="url(#glow)"/>`;
+
+  // 判定线：4 像素，带辉光；每轨一个落点框
+  s += `<line x1="${lanes[0]}" y1="${judgeY}" x2="${lanes[3] + LW}" y2="${judgeY}" stroke="#fff6e6" stroke-width="4" filter="url(#glow)"/>`;
+  for (let i = 0; i < 4; i++)
+    s += `<rect x="${lanes[i] + 10}" y="${judgeY - 15}" width="${LW - 20}" height="30" fill="${colors[i]}" fill-opacity=".14" stroke="${colors[i]}" stroke-width="3"/>`;
+
+  // 顶部进度条：6 像素，琥珀到薄荷
+  s += `<rect x="0" y="0" width="1280" height="6" fill="#d8e4f2" fill-opacity=".12"/>`;
+  s += `<rect x="0" y="0" width="128" height="6" fill="url(#prog)" filter="url(#glow)"/>`;
+  // 屏幕边框：2 像素，四角加粗
+  s += `<rect x="6" y="14" width="1268" height="700" fill="none" stroke="#2c3760" stroke-width="2"/>`;
+  for (const [x, y] of [[6, 14], [1274, 14], [6, 714], [1274, 714]]) {
+    const dx = x < 640 ? 1 : -1, dy = y < 360 ? 1 : -1;
+    s += `<path d="M${x} ${y + 28 * dy} L${x} ${y} L${x + 28 * dx} ${y}" fill="none" stroke="#94a7c4" stroke-width="4"/>`;
+  }
+  s += '</svg>';
+
+  // 两侧面板里的字
+  const text = (x, y, t, cls) => `<div class="${cls}" style="left:${x}px;top:${y}px">${t}</div>`;
+  s += `<div class="panel" style="left:28px;top:34px;width:196px;height:196px"></div>`;
+  s += text(46, 50, 'SCORE', 'label') + text(46, 70, '0612345', 'value') + text(46, 110, 'ACC', 'label') + text(46, 130, '98.2 %', 'value');
+  s += text(46, 172, 'PERFECT 31\nGREAT    5\nGOOD     2\nMISS     1', 'label');
+  s += `<div class="panel" style="left:1056px;top:34px;width:196px;height:168px"></div>`;
+  s += text(1074, 50, '夏影 — 君の名は。', 'label') + text(1074, 74, '0:03 / 1:00', 'label');
+  s += text(1074, 104, 'COMBO', 'label') + text(1074, 122, '17', 'big');
+  document.getElementById('play').innerHTML = '<div class="glow-a"></div><div class="glow-b"></div>' + s;
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,63 @@
+# harker 的配置。复制成 harker.conf 就会自动生效。
+#
+# 格式:按行写,`#` 开头是注释,分节用 [节名]。
+# 键名不区分大小写,用 SDL 的名字: "D"、"Space"、"Left Shift"、"Up"、"1"。
+# 标点键 SDL 用符号命名,也可以写常见叫法: "semicolon"、"comma"、"period"、
+# "slash"、"minus"、"equals"、"esc"、"shift"、"ctrl"、"alt"。
+#
+# 游戏永远只有 4 条虚拟轨(编号 0 到 3)。物理键可以任意多个绑到同一条轨上,
+# 所以 8 个键玩 4 轨、或者一只手玩 4 轨都行。
+
+[keys]
+# <键名> <虚拟轨>
+d 0
+f 1
+j 2
+k 3
+
+# 同一批物理键也可以这样绑:两个键共用一条轨。
+# a 0
+# s 0
+# d 1
+# f 1
+
+# 谱面列数不是 4 时(7K、2K 这些),写清楚用哪几列。
+# <谱面列> <虚拟轨>
+# 只在谱面不是 4 列时才会读这一节,4 列的谱面不受影响。
+#
+# [columns]
+# 0 0
+# 2 1
+# 4 2
+# 6 3
+
+# 启动菜单和游玩画面的设置。
+#
+# [menu]
+# language english        # english | chinese
+# background day
+# scroll_speed 1.0
+# show_fps 1
+# debug 0                 # 1 = 游玩画面上多出音频后端、时钟误差这些数字
+# music_dir music         # 软盘架找文件的目录（.osz 和 .wav），不能有空格
+#
+# 制谱接口(音频 → 谱面),见 docs/generator-api.md。
+# backend: off | auto | <后端名>。auto = 这个构建里能自动选的那个。
+# difficulty: 生成的谱面要瞄准的星数,0 到 10;0 = 不限。
+# seed: 0 = 让模型自己挑。
+# model / endpoint / command / cache_dir / script / lora 怎么用由具体后端决定。
+# 值不能含空格。
+#
+# Mapperatorinator(把模型当子进程跑,只有桌面端能用):
+#   command  解释器或包装脚本,默认 python
+#   script   它的 inference.py 的路径
+#   model    模型权重
+#   lora     LoRA 权重,可空
+#   timeout_s  一次生成最多等多少秒,0 = 不限
+#
+# [generator]
+# backend auto
+# difficulty 5.5
+# command python3
+# script /home/you/Mapperatorinator/inference.py
+# model /home/you/models/model.ckpt
