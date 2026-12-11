@@ -4,6 +4,7 @@
 //
 // These are the parts that used to have no tests at all, and they are the
 // parts where a mistake shows up as "the game does not feel like I hit it".
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <initializer_list>
@@ -13,6 +14,7 @@
 
 #include "app/font_metrics.hpp"
 #include "app/game/road.hpp"
+#include "app/game/spectrum.hpp"
 #include "app/geometry.hpp"
 #include "app/note_states.hpp"
 #include "core/chart.hpp"
@@ -459,6 +461,85 @@ void test_measure_spacing_adds_one_gap_per_glyph() {
   CHECK_EQ(font_metrics::line_width(built_in, "", 2.0f, spacing), 0.0f);
 }
 
+// --- what the music is doing --------------------------------------------------
+
+// One second of a tone at `hz`, half as loud as it can be.
+std::vector<float> tone(float hz) {
+  constexpr int kRate = 48000;
+  std::vector<float> music(kRate);
+  for (std::size_t i = 0; i < music.size(); ++i) {
+    music[i] = 0.5f * std::sin(2.0f * 3.14159265f * hz * static_cast<float>(i) / static_cast<float>(kRate));
+  }
+  return music;
+}
+
+// A tone is found in its own band and in no other: the picture follows the
+// bass with the bass and the treble with the treble.
+void test_spectrum_finds_the_band_of_a_tone() {
+  constexpr int kRate = 48000;
+  const auto levels = [&](float hz) {
+    const std::vector<float> music = tone(hz);
+    game::Spectrum spectrum;
+    spectrum.update(music.data(), music.size(), kRate, 500'000, 1.0f / 60.0f);
+    return std::array<float, 3>{spectrum.bass(), spectrum.mid(), spectrum.treble()};
+  };
+  const auto bass = levels(60.0f);
+  CHECK(bass[0] > 0.5f);
+  CHECK(bass[1] < 0.02f);
+  CHECK(bass[2] < 0.02f);
+  const auto mid = levels(1000.0f);
+  CHECK(mid[1] > 0.5f);
+  CHECK(mid[0] < 0.02f);
+  CHECK(mid[2] < 0.02f);
+  const auto treble = levels(8000.0f);
+  CHECK(treble[2] > 0.5f);
+  CHECK(treble[0] < 0.02f);
+  CHECK(treble[1] < 0.02f);
+}
+
+// A level rises at once and falls slowly. When there is nothing to read the
+// envelopes come down, a second and a half later they are gone, and the same
+// samples give the same numbers.
+void test_spectrum_falls_when_the_music_stops() {
+  constexpr int kRate = 48000;
+  const std::vector<float> music = tone(60.0f);
+  game::Spectrum spectrum;
+  spectrum.update(music.data(), music.size(), kRate, 500'000, 1.0f / 60.0f);
+  const float loud = spectrum.bass();
+  CHECK(loud > 0.5f);
+  spectrum.update(nullptr, 0, kRate, 0, 0.25f);
+  CHECK(spectrum.bass() < loud);
+  CHECK(spectrum.bass() > 0.0f);
+  for (int i = 0; i < 6; ++i) spectrum.update(nullptr, 0, kRate, 0, 0.25f);
+  CHECK(spectrum.bass() < 0.01f);
+  CHECK(spectrum.treble() < 0.01f);
+
+  game::Spectrum again;
+  again.update(music.data(), music.size(), kRate, 500'000, 1.0f / 60.0f);
+  CHECK_EQ(again.bass(), loud);
+  again.reset();
+  CHECK_EQ(again.bass(), 0.0f);
+  CHECK_EQ(again.rms(), 0.0f);
+}
+
+// The waveform is the music itself: the samples that end at the song's
+// position, every other one. Before the song starts there is none.
+void test_spectrum_wave_is_the_music() {
+  constexpr int kRate = 48000;
+  std::vector<float> music(kRate);
+  for (std::size_t i = 0; i < music.size(); ++i) {
+    music[i] = static_cast<float>(i) / 100000.0f - 0.2f;
+  }
+  game::Spectrum spectrum;
+  // Half a second in: sample 24000.
+  spectrum.update(music.data(), music.size(), kRate, 500'000, 1.0f / 60.0f);
+  const auto& wave = spectrum.wave();
+  CHECK(near(wave[game::Spectrum::kWave - 1], music[24000 - 2]));
+  CHECK(near(wave[0], music[24000 - 2 * static_cast<int>(game::Spectrum::kWave)]));
+  spectrum.update(music.data(), music.size(), kRate, 0, 1.0f / 60.0f);
+  CHECK_EQ(spectrum.wave()[0], 0.0f);
+}
+
 }  // namespace
 
 int main() {
@@ -486,6 +567,9 @@ int main() {
       {"road_perspective", test_road_perspective},
       {"measure_does_not_scale_chinese_twice", test_measure_does_not_scale_chinese_twice},
       {"measure_spacing_adds_one_gap_per_glyph", test_measure_spacing_adds_one_gap_per_glyph},
+      {"spectrum_finds_the_band_of_a_tone", test_spectrum_finds_the_band_of_a_tone},
+      {"spectrum_falls_when_the_music_stops", test_spectrum_falls_when_the_music_stops},
+      {"spectrum_wave_is_the_music", test_spectrum_wave_is_the_music},
   };
   for (const Test& test : tests) {
     const int before = g_failures;

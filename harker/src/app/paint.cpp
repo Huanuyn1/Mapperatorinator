@@ -101,11 +101,52 @@ void Paint::append_line(std::vector<SDL_Vertex>& out, geometry::Vec2 a, geometry
   }
 }
 
+namespace {
+
+SDL_BlendMode to_sdl(Paint::Blend blend) {
+  switch (blend) {
+    case Paint::Blend::Add: return SDL_BLENDMODE_ADD;
+    case Paint::Blend::Multiply: return SDL_BLENDMODE_MOD;
+    case Paint::Blend::Alpha: break;
+  }
+  return SDL_BLENDMODE_BLEND;
+}
+
+}  // namespace
+
 void Paint::init(SDL_Renderer* renderer) {
   renderer_ = renderer;
   // One place sets the state of the renderer, so no screen has to remember
   // to put it back the way it found it.
   SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+}
+
+void Paint::set_blend(Blend blend) { SDL_SetRenderDrawBlendMode(renderer_, to_sdl(blend)); }
+
+void Paint::set_texture_blend(SDL_Texture* texture, Blend blend) {
+  if (texture != nullptr) SDL_SetTextureBlendMode(texture, to_sdl(blend));
+}
+
+SDL_FPoint Paint::target_size() const {
+  // The current target in pixels: the texture that is being drawn into, or
+  // the window.
+  float pixels_w = 0.0f;
+  float pixels_h = 0.0f;
+  if (SDL_Texture* target = SDL_GetRenderTarget(renderer_)) {
+    SDL_GetTextureSize(target, &pixels_w, &pixels_h);
+  } else {
+    int w = 0;
+    int h = 0;
+    SDL_GetRenderOutputSize(renderer_, &w, &h);
+    pixels_w = static_cast<float>(w);
+    pixels_h = static_cast<float>(h);
+  }
+  // What one unit of a drawing call comes to in those pixels.
+  float scale_x = 1.0f;
+  float scale_y = 1.0f;
+  SDL_GetRenderScale(renderer_, &scale_x, &scale_y);
+  return SDL_FPoint{scale_x > 0.0f ? pixels_w / scale_x : pixels_w,
+                    scale_y > 0.0f ? pixels_h / scale_y : pixels_h};
 }
 
 SDL_Texture* Paint::create_target(int width, int height) {

@@ -1,7 +1,7 @@
 # 表现层 API 与个性化指南
 
 这份文档写给之后改画面的人：表现层读哪些数据、现在画在哪里、想改某个效果该动哪个文件。
-所有类型和函数名都对应仓库里现有的代码。本文核实于 **2026-12-10**（图形结构 + 皮肤贴图重整之后）。
+所有类型和函数名都对应仓库里现有的代码。本文核实于 **2026-12-12**（打歌画面改成蒸汽波之后）。
 
 ## 1. 表现层在哪里
 
@@ -19,6 +19,8 @@
 | `ui/shapes.*` `ui/widgets.*` `ui/fracture.*` `ui/term.*` | **外观层**：色块、输入状态、碎裂、字符网格。只认 Theme 和 Paint |
 | `menu/menu.*` `menu/state.*` `menu/layout.*` `menu/pages.*` `menu/draw.*` | **启动菜单**，四层：状态机、布局表、各页内容、绘制 |
 | `game/view.*` `game/road.hpp` | **打歌画面**；`road.hpp` 是路面的透视 |
+| `game/spectrum.*` | **频谱**：从解码后的音乐算出低/中/高频、响度和一小段波形。不依赖 SDL，测得到 |
+| `game/visualizer.*` | **可视化**：反馈缓冲，画在路的后面；只读 `Spectrum` 和主题 |
 | `overlay/overlay.*` | **暂停 / 结算浮窗**（叠在打歌画面上） |
 | `app.hpp` `app.cpp` | 程序外壳：配置、谱面、音频、歌曲、判定；把画面交给环境 |
 | `menu_text.hpp` `overlay_text.hpp` `view_text.hpp` | 全部文案，英文和中文各一张表 |
@@ -96,8 +98,10 @@
 | `host_now_ns` | `std::int64_t` | 这一帧的单调时钟，纳秒 |
 | `lane_down` | `std::array<bool, kGameLanes>` | 四条虚拟轨此刻是否按着，只用于显示 |
 | `last_judgement_ns` `has_judgement` | | 最近一次判定的时刻，是否已经有过判定 |
+| `music` `music_frames` | `const float*` `std::size_t` | 解码后的音乐(单声道,采样率同 `sample_rate`),没在播放时为空。路后面的画面按 `song_now` 读它;判定不读它 |
 
-`ViewSettings`（同一文件）：`scroll_speed`、`show_fps`、`hide_notes`、`debug`、`language`。
+`ViewSettings`（同一文件）：`scroll_speed`、`show_fps`、`hide_notes`、`debug`、`language`、`quality`
+（路后面的画面画多少：0 不画，1 轻量，2 全部）。
 需要更多数据时在 `ViewState` 里加字段，并在 `app.cpp` 里填上。这是画面和游戏逻辑之间唯一的接口。
 
 ## 5. `Theme`：颜色和尺寸的唯一真源
@@ -111,11 +115,18 @@
 | `term.text` `term.bright` `term.dim` | `#2bd866` `#8affb4` `#1b743f` | 磷光绿：正文 / 高亮 / 暗处 |
 | `term.cyan` `term.amber` `term.red` `term.white` | `#5ce1e6` `#ffb000` `#ff5555` `#e8f2ec` | 数值 / 警告、进度条 / 出错 / 强调 |
 | `accent` `accent_2` | `#ffb454` `#46e8c0` | 选中项和当前按钮的色块：从琥珀渐变到薄荷绿 |
-| `lane[0..3]` | `#46e8c0` `#5ca8ff` `#ffb454` `#ff5cd0` | 四轨：薄荷 / 蓝 / 琥珀 / 品红 |
-| `grade_perfect` `grade_great` `grade_good` `grade_miss` | 白 / `#b0aac8` / `#6b6288` / 朱红 | 判定，按亮度分层；MISS 是唯一的彩色 |
+| `lane[0..3]` | `#46e8c0` `#5ca8ff` `#ffb454` `#ff5cd0` | 菜单改键台的键帽：薄荷 / 蓝 / 琥珀 / 品红 |
 
-`Theme::Layout::Game` 是打歌画面的尺寸：`lane_width` 176、`lane_gap` 88、`field_top` 104、`judge_y` 576、
-`pixels_per_second`、`draw_ahead`、`note_height`、`note_inset`、`hold_inset`、`progress_height`。
+**打歌画面有自己的一套颜色**：`Theme::Color::Vapor`，只有 `game/` 读它，菜单不读。
+蒸汽波的暮色：天空（`sky_top` `sky_mid` `sky_low` `sky_horizon`）、地面（`floor_far` `floor_near`）、
+条纹太阳（`sun_top` `sun_mid` `sun_low` `halo`）、地面网格（`grid_across` `grid_along`）、
+玻璃路面和两条霓虹边（`glass` `rail_left` `rail_right`）、四轨（`lane`：青 / 紫 / 粉 / 黄）、
+四种判定（`grade_*`：冰白 / 薄荷 / 黄 / 红）、文字（`text` `dim` `dead`），
+以及可视化的墨水（`ink`，九条光流各一色）。
+
+`Theme::Layout::Game` 是打歌画面的尺寸：`lane_width` 176、`lane_gap` 88、`field_top` 168（路的远端，也是地平线）、
+`judge_y` 624、`far_scale` 0.5（远端是判定线处宽度的多少）、`sun_lift` `sun_radius`（太阳的位置和大小）、
+`floor_line_seconds`（地面横线的间隔）、`pixels_per_second`、`draw_ahead`、`note_height` 38、`note_inset`、`hold_inset`。
 `Theme::Layout::Menu` 是菜单和浮窗的尺寸。颜色和尺寸都是普通数据，不是常量。
 
 ## 6. `Paint` 和形状
@@ -123,6 +134,11 @@
 `Paint` 的原语：`clear`、`fill`、`frame`、`texture`（两张）、`geometry`（带顶点色的多边形；
 两个重载：纯色的，和从贴图上切下来、由顶点色上色的）、`debug_text`。
 另有 `draw_calls()` / `reset_draw_calls()`：这一帧给了渲染器多少次调用。
+
+混合模式也只在 `Paint` 里设：`set_blend`（不带贴图的图形）和 `set_texture_blend`（带贴图的，模式挂在贴图上），
+各有 `Alpha`（盖上去）、`Add`（光，只能变亮）、`Multiply`（把已有的画面按画上去的颜色压暗）三种。
+`target_size()` 给出当前渲染目标在绘制坐标里的大小：往一张小贴图里画时要先问它，
+因为渲染器对渲染目标是否套用逻辑缩放是它自己的事。
 
 批处理的形状是 `Paint` 的静态成员，往 `std::vector<SDL_Vertex>&` 里加，最后一次 `geometry` 提交：
 
@@ -143,6 +159,8 @@
 `Font::draw` 和 `Font::measure` 收 `float spacing = 0.0f`：字距按每个字形自己的 advance 加
 （等宽图集和 Noto 的 advance 不一样），末字之后不加，不增加绘制调用。菜单项用 0.35em
 （`ui::kItemSpacing`），标题用 0.3em（`ui::kTitleSpacing`），正文用 0。
+另有一个重载多收两个参数:下沿的颜色(上沿到下沿渐变)和倾斜量(0.2 是五分之一坡度,脚不动、头往右)。
+打歌画面的分数、连击和判定字用它;没有图集、退回 SDL 点阵字体时不渐变也不倾斜。
 
 字宽在 `font_metrics.hpp`：`glyph()` 决定一个码点用哪张图集、advance 是多少，`line_width()` 算一行；
 `Font::measure` 和 `Font::draw` 都调它，所以量出来的宽度和画出来的宽度不会走样。
@@ -196,21 +214,32 @@
 `view.hpp` 里有 `ViewState`、`ViewSettings` 和 `View`（`set_state` / `set_settings` /
 `start_countdown` / `stop_countdown` / `draw`）。`view.cpp` 画一屏的全部内容。
 
-路面、边线、横档、判定线、落点框、边框和面板都用图形画：边线 3 像素带柔边，横档每 0.25 秒一道、
-近粗远细，判定线 4 像素，落点框 3 像素，面板和屏幕边框 2 像素。判定线以上向地平线收窄（远端是
-判定线处宽度的 42%），以下仍是输入用的平面列，宽窄和位置没变。音符是立体色块：柔边、白色高光边、
-顶面、暗色正面。HUD 在路面两侧的面板里：左边分数和四种判定，右边曲名、时间和连击；顶部 6 像素
-进度条。面板里的字是等宽字体。
+2026-12-12 起打歌画面是**蒸汽波风格**，设计稿和对照表在 `docs/design/vaporwave-2026-12-11/`。
+从后到前：暮色天空和地面 → 可视化（`visualizer.*`）→ 条纹太阳和光晕 → 地面网格 → 暗角 → 玻璃路面、
+横档、轨道边线、左青右粉的霓虹边 → 按键光柱 → 音符 → 判定线和接键框 → 命中反馈 → HUD → 扫描线。
+
+- **路**：判定线以上向地平线收窄到一半宽（`far_scale`），以下仍是输入用的平面列，宽窄和位置没变。
+  玻璃远端更透、近端更暗，连两条轨中间的缝隙也铺上。横档每 0.25 秒一道、近粗远细。
+- **音符**：烘焙好的图集，一轨一列，上排是音符面（亮的上沿、轨道色、中间一条白芯、暗的脚），下排是柔边光晕；
+  长按是半透明柱加一条亮芯，头上一条亮边。漏击的音符变灰继续落。
+- **HUD**：左上分数、准确率、时间和四种判定计数；右上曲名；路中央连击和判定字（色散：青、粉、白三层）；
+  顶部 3 像素进度条。字用 `hud()` / `judge()` / `combo()` 三张脸，标签用 `mono()`。
+- **可视化**：`Spectrum` 每帧从 `state.music` 的 `song_now` 处取 2048 个采样做 FFT，得到低/中/高频、响度
+  （都是快升慢降）和 256 个波形采样。`Visualizer` 是反馈缓冲：把上一帧贴在一张网格上，每个顶点按
+  「往外取样、整体转一点」取样（画面因此向太阳汇拢），再叠一遍颗粒（它同时承担衰减，固定每秒 60 次），
+  最后加墨水（九个光团，外加两道半径跟着波形抖的环）。缓冲很小（320×180 或 480×270），放大后铺满画布。
+  档位由 `ViewSettings::quality` 决定，帧率跟不上时自动降档且不再升回。
 
 打击感（都在 `view.cpp`，都以**判定时刻** `note.time + delta` 为起点）：
 
 | 反馈 | 时长 | 做法 |
 | --- | --- | --- |
-| 命中即碎 | 75 毫秒 | 音符块裂成 5 片：本轨颜色和白色两色，沿刀口错开；刀光只在本轨宽度内 |
 | 冲击帧 | 2 帧（33 毫秒） | 判定线上一个铺满那条轨的白色块 |
-| 判定带闪 | 120 毫秒 | 判定线以下的格子填满方块：`█` → `▓` → `▒` → 没有 |
-| 轨道光柱 | 150 毫秒 | 从判定线往上的半透明色柱 |
-| 边框闪、连击被敲 | 2 帧、80 毫秒 | 屏幕边框变白；连击数字变白 |
+| 光环 | 220 毫秒 | 接键框向外放大、变淡 |
+| 火花 | 320 毫秒 | 每个命中十颗，方向由音符序号定死，每帧现算 |
+| 轨道光柱 | 150 毫秒 | 从判定线往上的色柱；按键按着时也亮 |
+| 连击被敲 | 80 毫秒 | 连击数字变大一点 |
+| 判定字 | 450 毫秒 | 出现时略大，最后 150 毫秒淡出；偏差早青晚粉 |
 
 音符状态的派生在 `note_states.cpp` 的 `compute_note_states()`：输入是谱面、判定列表和歌曲时间，
 每帧从头扫一遍，**什么都不跨帧保留**。不要把它改回 `View` 的成员缓存——那正是「第一首歌打中的

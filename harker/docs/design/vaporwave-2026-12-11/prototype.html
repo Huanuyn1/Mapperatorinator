@@ -1,0 +1,700 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>harker · vaporwave playfield · prototype</title>
+<!--
+  Design prototype of the vaporwave playfield. Open it in a browser and it
+  animates; open it with ?t=<seconds> and it renders that one moment (the
+  feedback is simulated for the 2.5 s before it), which is what the screenshots
+  in this directory are.
+
+    ?t=12.3      freeze at 12.3 s of the song
+    ?q=0|1|2     quality: 0 no visualizer, 1 small feedback buffer, 2 full
+    ?speed=1.1   scroll speed
+    ?hud=0       the background alone
+    ?ink=blobs   ink without the waveform ring (blobs | ring | mix)
+
+  Everything here is drawn the way the program will have to draw it: the
+  visualizer is a feedback buffer (the previous frame, warped and dimmed, plus
+  new ink), the road is flat-coloured polygons, the text stands in for the
+  baked faces. The numbers marked "Theme::Layout::Game" are the program's.
+-->
+<style>
+  html, body { margin: 0; background: #000; overflow: hidden; }
+  canvas { display: block; width: 1280px; height: 720px; }
+</style>
+</head>
+<body>
+<canvas id="screen" width="1280" height="720"></canvas>
+<script>
+'use strict';
+
+// ------------------------------------------------------------------ parameters
+const W = 1280, H = 720;
+const Q = new URLSearchParams(location.search);
+const FIXED_T = Q.has('t') ? parseFloat(Q.get('t')) : null;
+const QUALITY = Q.has('q') ? parseInt(Q.get('q'), 10) : 2;
+const SCROLL = Q.has('speed') ? parseFloat(Q.get('speed')) : 1.0;
+const INK = Q.get('ink') || 'mix';
+const SHOW_HUD = Q.get('hud') !== '0';
+
+// ------------------------------------------------------------------ theme
+const rgb = (c, a = 1) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
+const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const PINK = [255, 106, 213], CYAN = [1, 205, 254], PURPLE = [185, 103, 255],
+      YELLOW = [255, 228, 92], MINT = [5, 255, 161], ICE = [233, 251, 255],
+      LAVENDER = [201, 167, 255];
+const LANE = [CYAN, PURPLE, PINK, YELLOW];
+const GRADE = { perfect: ICE, great: MINT, good: YELLOW, miss: [255, 56, 100] };
+const BG = [11, 2, 33];        // the field the visualizer is drawn on
+const GLASS = [13, 3, 34];     // the road
+// The ink's colours: one per stream, around the wheel of the palette.
+const PALETTE = [CYAN, PINK, PURPLE, PINK, CYAN, PURPLE, YELLOW, PINK, PURPLE];
+
+// ------------------------------------------------------------------ geometry (Theme::Layout::Game)
+const G = { lane_width: 176, lane_gap: 88, field_top: 168, judge_y: 624,
+            pixels_per_second: 400, draw_ahead: 1.0, note_height: 30, note_inset: 10, hold_inset: 30 };
+const FAR = 0.5;  // the road's width at its far end, as a share of its width at the line
+// The sun sits on the far end of the road; the picture of the visualizer
+// converges on it.
+const SUN_X = W / 2, SUN_Y = 150, SUN_R = 130;
+const FIELD_W = 4 * G.lane_width + G.lane_gap;
+const FIELD_X = (W - FIELD_W) / 2;
+const lane_x = (i) => FIELD_X + i * G.lane_width + (i >= 2 ? G.lane_gap : 0);
+const SPEED = G.pixels_per_second * SCROLL;
+const AHEAD = G.draw_ahead * SPEED;
+const CAMERA = FAR * AHEAD / (1 - FAR);
+const VANISH_Y = (G.field_top - G.judge_y * FAR) / (1 - FAR);
+const scale_at = (d) => CAMERA / (CAMERA + d);
+const y_of = (d) => VANISH_Y + (G.judge_y - VANISH_Y) * scale_at(d);
+const x_of = (x, d) => W / 2 + (x - W / 2) * scale_at(d);
+const depth_of = (time, now) => (time - now) / 1e6 * SPEED;
+
+const hash = (n) => {
+  let x = Math.imul(n ^ 0x9e3779b9, 0x85ebca6b);
+  x ^= x >>> 13; x = Math.imul(x, 0xc2b2ae35); x ^= x >>> 16;
+  return (x >>> 0) / 4294967296;
+};
+
+// ------------------------------------------------------------------ a synthetic track to listen to
+// The program analyses the decoded music; the prototype has none, so it makes
+// a kick, a bass line, hats and a pad at 120 BPM, 16 seconds long, looping.
+const SR = 48000, LOOP = 16, BEAT = 0.5;
+const music = new Float32Array(SR * LOOP);
+let seed = 20261211;
+const rnd = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+(function synth() {
+  const add = (start, len, fn) => {
+    const n = Math.floor(len * SR), base = Math.floor(start * SR);
+    for (let i = 0; i < n; i++) music[(base + i) % music.length] += fn(i / SR);
+  };
+  const beats = LOOP / BEAT;
+  for (let b = 0; b < beats; b++)
+    add(b * BEAT, 0.5, (t) => 0.9 * Math.sin(2 * Math.PI * (48 * t + 80 * 0.035 * (1 - Math.exp(-t / 0.035)))) * Math.exp(-t / 0.17));
+  for (let b = 1; b < beats; b += 2)
+    add(b * BEAT, 0.3, (t) => 0.32 * (rnd() * 2 - 1) * Math.exp(-t / 0.08));
+  for (let b = 0; b < beats * 2; b++)
+    add(b * BEAT / 2, 0.1, (t) => 0.10 * (rnd() * 2 - 1) * Math.exp(-t / 0.018));
+  const roots = [55, 43.65, 65.41, 49];
+  for (let bar = 0; bar < LOOP / (BEAT * 4); bar++) {
+    const f = roots[bar % 4];
+    for (let k = 0; k < 8; k++)
+      add(bar * BEAT * 4 + k * BEAT / 2, 0.24, (t) => 0.38 * Math.tanh(2.2 * Math.sin(2 * Math.PI * f * t)) * Math.exp(-t / 0.16));
+    for (const m of [1, 1.189, 1.498, 2, 2.378])
+      add(bar * BEAT * 4, 2.0, (t) => 0.045 * Math.sin(2 * Math.PI * f * 4 * m * t) * Math.min(1, t / 0.15) * Math.exp(-t / 1.4));
+  }
+})();
+
+// ------------------------------------------------------------------ what the music says right now
+const FN = 2048;
+const fre = new Float64Array(FN), fim = new Float64Array(FN), hann = new Float64Array(FN);
+for (let i = 0; i < FN; i++) hann[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (FN - 1));
+const feat = { bass: 0, mid: 0, treble: 0, rms: 0, wave: new Float32Array(256) };
+
+function fft(re, im) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    const ang = -2 * Math.PI / len, wr = Math.cos(ang), wi = Math.sin(ang);
+    for (let i = 0; i < n; i += len) {
+      let cr = 1, ci = 0;
+      for (let k = 0; k < len / 2; k++) {
+        const a = i + k, b = a + len / 2;
+        const xr = re[b] * cr - im[b] * ci, xi = re[b] * ci + im[b] * cr;
+        re[b] = re[a] - xr; im[b] = im[a] - xi; re[a] += xr; im[a] += xi;
+        const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
+      }
+    }
+  }
+}
+
+function analyse(t, dt) {
+  const end = Math.floor((((t % LOOP) + LOOP) % LOOP) * SR);
+  const at = (i) => music[(end - i + music.length * 4) % music.length];
+  let sq = 0;
+  for (let i = 0; i < FN; i++) { const s = at(FN - i); fre[i] = s * hann[i]; fim[i] = 0; sq += s * s; }
+  fft(fre, fim);
+  const hz = SR / FN;
+  const band = (lo, hi) => {
+    let e = 0, c = 0;
+    for (let k = Math.ceil(lo / hz); k <= Math.floor(hi / hz); k++) { e += fre[k] * fre[k] + fim[k] * fim[k]; c++; }
+    return Math.sqrt(e / Math.max(c, 1)) / (FN / 4);
+  };
+  const raw = { bass: band(40, 160), mid: band(160, 2000), treble: band(2000, 12000), rms: Math.sqrt(sq / FN) };
+  // Fast up, slow down: the picture follows the music's energy, not its spikes.
+  const env = (name, tau) => { feat[name] = Math.max(raw[name], feat[name] * Math.exp(-dt / tau)); };
+  env('bass', 0.22); env('mid', 0.18); env('treble', 0.12); env('rms', 0.20);
+  for (let i = 0; i < 256; i++) feat.wave[i] = at(512 - i * 2);
+}
+
+// ------------------------------------------------------------------ the visualizer: a feedback buffer
+// Every frame: the last frame is sampled through a warp that pulls the picture
+// towards one point and turns it a little, dimmed; new ink is added on top.
+// Ink that stays in place for a while is drawn out into a stream.
+const FBW = QUALITY >= 2 ? 480 : 320, FBH = QUALITY >= 2 ? 270 : 180;
+let fbPrev = new Float32Array(FBW * FBH * 3), fbNext = new Float32Array(FBW * FBH * 3);
+const fbCanvas = document.createElement('canvas'); fbCanvas.width = FBW; fbCanvas.height = FBH;
+const fbCtx = fbCanvas.getContext('2d');
+const fbImage = fbCtx.createImageData(FBW, FBH);
+const inkCanvas = document.createElement('canvas'); inkCanvas.width = FBW; inkCanvas.height = FBH;
+const inkCtx = inkCanvas.getContext('2d', { willReadFrequently: true });
+const GRAIN = new Float32Array(256 * 256);
+for (let i = 0; i < GRAIN.length; i++) GRAIN[i] = 0.78 + 0.44 * rnd();
+// Where the picture converges: the far end of the road.
+const FCX = SUN_X * FBW / W, FCY = SUN_Y * FBH / H;
+
+function drawInk(t) {
+  const s = FBW / W;
+  inkCtx.globalCompositeOperation = 'lighter';
+  const e = 0.45 + feat.rms * 1.3;
+  if (INK === 'mix' || INK === 'blobs') {
+    // Soft blobs around the convergence point. Each one is drawn out into a
+    // stream; the waveform moves them in and out, so the streams ripple.
+    const n = PALETTE.length;
+    for (let k = 0; k < n; k++) {
+      const w = feat.wave[(k * 36) & 255];
+      const ang = k * (Math.PI * 2 / n) + t * 0.11 + 0.35 * Math.sin(t * 0.23 + k);
+      const rad = (380 + 110 * Math.sin(t * 0.17 + k * 2.1) + 80 * w) * s;
+      const size = (48 + 34 * feat.bass + 30 * Math.abs(w)) * s;
+      const x = FCX + Math.cos(ang) * rad * 1.45, y = FCY + Math.sin(ang) * rad;
+      const a = 0.028 + 0.060 * e;
+      const g = inkCtx.createRadialGradient(x, y, 0, x, y, size);
+      g.addColorStop(0, rgb(PALETTE[k], a));
+      g.addColorStop(0.5, rgb(PALETTE[k], a * 0.45));
+      g.addColorStop(1, rgb(PALETTE[k], 0));
+      inkCtx.fillStyle = g;
+      inkCtx.fillRect(x - size, y - size, size * 2, size * 2);
+    }
+  }
+  if (INK === 'mix' || INK === 'ring') {
+    // Squiggly rings whose radius is the live waveform.
+    const rings = [[250, 95, CYAN, 2.2], [170, 65, PINK, 1.8]];
+    rings.forEach(([r0, amp, col, lw], k) => {
+      inkCtx.strokeStyle = rgb(col, 0.06 * e);
+      inkCtx.lineWidth = lw * s * 2.2;
+      inkCtx.beginPath();
+      for (let i = 0; i <= 180; i++) {
+        const a = i / 180 * Math.PI * 2;
+        const w = feat.wave[(i * 2 + k * 37) & 255] + 0.5 * feat.wave[(i * 5 + k * 91) & 255];
+        const r = (r0 + w * amp * (0.6 + feat.bass)) * s;
+        const x = FCX + Math.cos(a) * r * 1.3, y = FCY + Math.sin(a) * r * 0.9;
+        if (i) inkCtx.lineTo(x, y); else inkCtx.moveTo(x, y);
+      }
+      inkCtx.stroke();
+    });
+  }
+}
+
+function feedbackStep(t, dt) {
+  inkCtx.globalCompositeOperation = 'source-over';
+  inkCtx.fillStyle = '#000';
+  inkCtx.fillRect(0, 0, FBW, FBH);
+  drawInk(t);
+  const ink = inkCtx.getImageData(0, 0, FBW, FBH).data;
+  const frames = dt * 60;
+  // The warp, per frame at 60 fps. Zoom > 1 samples further out, so the
+  // picture moves inwards; the bass pushes it, the mids turn it.
+  const zoom = 1 + 0.0070 * (0.7 + 0.6 * feat.bass) * frames;
+  const turn = 0.0010 * (1 + 2 * feat.rms) * frames;
+  const twist = 0.0035 * (0.3 + feat.mid) * frames;
+  const decay = Math.pow(0.978, frames);
+  const radius = FBW * 0.5;
+  for (let y = 0; y < FBH; y++) {
+    for (let x = 0; x < FBW; x++) {
+      const dx = x - FCX, dy = y - FCY;
+      const r = Math.sqrt(dx * dx + dy * dy) * zoom;
+      const a = Math.atan2(dy, dx) + turn + twist * r / radius;
+      const sx = FCX + Math.cos(a) * r, sy = FCY + Math.sin(a) * r;
+      const o = (y * FBW + x) * 3;
+      if (sx < 0 || sy < 0 || sx >= FBW - 1 || sy >= FBH - 1) { fbNext[o] = fbNext[o + 1] = fbNext[o + 2] = 0; continue; }
+      const x0 = sx | 0, y0 = sy | 0, fx = sx - x0, fy = sy - y0;
+      const i00 = (y0 * FBW + x0) * 3, i10 = i00 + 3, i01 = i00 + FBW * 3, i11 = i01 + 3;
+      const w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy), w01 = (1 - fx) * fy, w11 = fx * fy;
+      // Grain that belongs to the picture and travels with it.
+      const k = decay * GRAIN[((y0 & 255) << 8) | (x0 & 255)];
+      const p = (y * FBW + x) * 4;
+      fbNext[o] = (fbPrev[i00] * w00 + fbPrev[i10] * w10 + fbPrev[i01] * w01 + fbPrev[i11] * w11) * k + ink[p];
+      fbNext[o + 1] = (fbPrev[i00 + 1] * w00 + fbPrev[i10 + 1] * w10 + fbPrev[i01 + 1] * w01 + fbPrev[i11 + 1] * w11) * k + ink[p + 1];
+      fbNext[o + 2] = (fbPrev[i00 + 2] * w00 + fbPrev[i10 + 2] * w10 + fbPrev[i01 + 2] * w01 + fbPrev[i11 + 2] * w11) * k + ink[p + 2];
+    }
+  }
+  const swap = fbPrev; fbPrev = fbNext; fbNext = swap;
+  for (let i = 0, j = 0; i < fbPrev.length; i += 3, j += 4) {
+    fbImage.data[j] = Math.min(255, fbPrev[i]);
+    fbImage.data[j + 1] = Math.min(255, fbPrev[i + 1]);
+    fbImage.data[j + 2] = Math.min(255, fbPrev[i + 2]);
+    fbImage.data[j + 3] = 255;
+  }
+  fbCtx.putImageData(fbImage, 0, 0);
+}
+
+// ------------------------------------------------------------------ a chart, played perfectly
+const notes = [];
+(function chart() {
+  const step = BEAT / 2;
+  const used = new Set();
+  const put = (time, end, lane) => {
+    const key = Math.round(time * 1000) + ':' + lane;
+    if (used.has(key)) return;
+    used.add(key);
+    notes.push({ time, end, lane, hold: end > time, grade: null, at: 0, delta: 0 });
+  };
+  for (let i = 2; i < LOOP / step - 2; i++) {
+    const t = i * step, bar = Math.floor(i / 8);
+    if (i % 2 === 0) {
+      const a = Math.floor(hash(i) * 4);
+      put(t * 1e6, t * 1e6, a);
+      if (bar % 2 === 1 || hash(i + 500) < 0.4) put(t * 1e6, t * 1e6, (a + 2) % 4);
+      if (bar % 4 === 3 && i % 8 === 0) put(t * 1e6, (t + BEAT * 1.5) * 1e6, (a + 1) % 4);
+    } else if (hash(i + 900) < 0.75) {
+      put(t * 1e6, t * 1e6, Math.floor(hash(i + 1300) * 4));
+    }
+  }
+  notes.sort((a, b) => a.time - b.time || a.lane - b.lane);
+  notes.forEach((n, i) => {
+    n.index = i;
+    const r = hash(i * 7 + 3);
+    n.grade = r < 0.80 ? 'perfect' : r < 0.92 ? 'great' : r < 0.97 ? 'good' : 'miss';
+    n.delta = Math.round((hash(i * 13 + 5) - 0.5) * 36000);
+    n.at = n.grade === 'miss' ? n.time + 300000 : n.time + n.delta;
+  });
+})();
+
+function scoreAt(now) {
+  const sc = { perfect: 0, great: 0, good: 0, miss: 0, combo: 0, max: 0, points: 0, judged: 0, last: null };
+  for (const n of notes) {
+    if (n.at > now) break;
+    sc[n.grade]++; sc.judged++;
+    sc.combo = n.grade === 'miss' ? 0 : sc.combo + 1;
+    sc.max = Math.max(sc.max, sc.combo);
+    sc.last = n;
+  }
+  sc.points = Math.round(1e6 * (sc.perfect + sc.great * 0.667 + sc.good * 0.333) / Math.max(notes.length, 1));
+  return sc;
+}
+
+// ------------------------------------------------------------------ drawing helpers
+const cv = document.getElementById('screen');
+const ctx = cv.getContext('2d');
+const vgrad = (y0, y1, c0, c1) => {
+  const g = ctx.createLinearGradient(0, y0, 0, y1);
+  g.addColorStop(0, c0); g.addColorStop(1, c1);
+  return g;
+};
+function poly(pts, fill) {
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+}
+function rrect(x, y, w, h, r) {
+  r = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+const vignette = document.createElement('canvas'); vignette.width = 320; vignette.height = 180;
+(function () {
+  const c = vignette.getContext('2d');
+  const g = c.createRadialGradient(160, 90, 40, 160, 90, 190);
+  g.addColorStop(0, 'rgba(5,0,20,0)'); g.addColorStop(1, 'rgba(5,0,20,0.62)');
+  c.fillStyle = g; c.fillRect(0, 0, 320, 180);
+})();
+const scan = document.createElement('canvas'); scan.width = 4; scan.height = 2;
+(function () {
+  const c = scan.getContext('2d');
+  c.fillStyle = 'rgba(0,0,0,0.09)'; c.fillRect(0, 0, 4, 1);
+})();
+
+// ------------------------------------------------------------------ the world behind the road
+// A dusk sky that ends at the far end of the road, a striped sun sitting on
+// it, and a floor of neon grid lines that come towards the viewer.
+const sun = document.createElement('canvas'); sun.width = sun.height = SUN_R * 2;
+(function () {
+  const c = sun.getContext('2d'), R = SUN_R;
+  c.save();
+  c.beginPath(); c.arc(R, R, R, 0, Math.PI * 2); c.clip();
+  const g = c.createLinearGradient(0, 0, 0, R * 2);
+  g.addColorStop(0, '#fff3a0'); g.addColorStop(0.28, '#ffc46b'); g.addColorStop(0.5, '#ff8a7a'); g.addColorStop(0.72, '#ff4fa3'); g.addColorStop(1, '#d43aa8');
+  c.fillStyle = g; c.fillRect(0, 0, R * 2, R * 2);
+  // The stripes: cut out, thicker the lower they are.
+  c.globalCompositeOperation = 'destination-out';
+  let y = R * 0.62, k = 0;
+  while (y < R * 2) { const gap = 3 + 2.4 * k; c.fillRect(0, y, R * 2, gap); y += gap + 20 - 1.6 * k; k++; }
+  c.restore();
+})();
+
+function drawSky() {
+  const h = G.field_top;
+  const g = ctx.createLinearGradient(0, 0, 0, h);
+  g.addColorStop(0, '#0b0221'); g.addColorStop(0.45, '#1d0742'); g.addColorStop(0.8, '#43105f'); g.addColorStop(1, '#7a1f78');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, h);
+  ctx.fillStyle = vgrad(h, H, '#1a0536', '#070114'); ctx.fillRect(0, h, W, H - h);
+}
+
+function drawSun() {
+  const k = 1 + 0.05 * feat.bass, r = SUN_R * k;
+  // A halo behind it, breathing with the bass.
+  const g = ctx.createRadialGradient(SUN_X, SUN_Y, r * 0.6, SUN_X, SUN_Y, r * 2.1);
+  g.addColorStop(0, rgb(PINK, 0.30 + 0.16 * feat.bass)); g.addColorStop(1, rgb(PINK, 0));
+  ctx.fillStyle = g; ctx.fillRect(SUN_X - r * 2.1, SUN_Y - r * 2.1, r * 4.2, r * 4.2);
+  // The lower part is under the horizon.
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, 0, W, G.field_top); ctx.clip();
+  ctx.drawImage(sun, SUN_X - r, SUN_Y - r, r * 2, r * 2);
+  ctx.restore();
+}
+
+function drawFloor(now) {
+  const h = G.field_top;
+  ctx.globalCompositeOperation = 'lighter';
+  // Lines across the floor: one every beat of the song, coming closer.
+  const phase = (now / 1e6 / BEAT) % 1;
+  for (let k = 1; k < 16; k++) {
+    const z = k - phase;
+    if (z < 0.35) continue;
+    const y = h + 230 / z;
+    if (y > H) break;
+    const a = Math.min(1, (y - h) / 160) * 0.22;
+    ctx.fillStyle = rgb(PINK, a);
+    ctx.fillRect(0, y, W, 1 + 2.2 * (y - h) / (H - h));
+  }
+  // Lines along it, all from the point the sun sits on.
+  for (let j = -9; j <= 9; j++) {
+    const g = ctx.createLinearGradient(0, h, 0, H);
+    g.addColorStop(0, rgb(PURPLE, 0)); g.addColorStop(0.35, rgb(PURPLE, 0.16)); g.addColorStop(1, rgb(PURPLE, 0.26));
+    ctx.strokeStyle = g; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(SUN_X + j * 34, h); ctx.lineTo(SUN_X + j * 300, H); ctx.stroke();
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+// ------------------------------------------------------------------ the road
+function drawRoad(now) {
+  const far_y = y_of(AHEAD);
+  // Glass: nearly clear at the far end, dark where the notes are read. It
+  // covers the whole field, the gap between the two hands included.
+  for (let i = 0; i <= 4; i++) {
+    if (i === 4) {
+      const g0 = lane_x(1) + G.lane_width, g1 = lane_x(2);
+      poly([[x_of(g0, AHEAD), far_y], [x_of(g1, AHEAD), far_y], [g1, G.judge_y], [g0, G.judge_y]],
+           vgrad(far_y, G.judge_y, rgb(GLASS, 0.62), rgb(GLASS, 0.93)));
+      poly([[g0, G.judge_y], [g1, G.judge_y], [g1, H], [g0, H]], vgrad(G.judge_y, H, rgb(GLASS, 0.93), rgb(GLASS, 0.97)));
+      break;
+    }
+    const x0 = lane_x(i), x1 = x0 + G.lane_width;
+    poly([[x_of(x0, AHEAD), far_y], [x_of(x1, AHEAD), far_y], [x1, G.judge_y], [x0, G.judge_y]],
+         vgrad(far_y, G.judge_y, rgb(GLASS, 0.62), rgb(GLASS, 0.93)));
+    poly([[x0, G.judge_y], [x1, G.judge_y], [x1, H], [x0, H]], vgrad(G.judge_y, H, rgb(GLASS, 0.93), rgb(GLASS, 0.97)));
+  }
+  // Rungs: one every quarter of a second, thicker and brighter the nearer they are.
+  const phase = (now % 250000) / 1e6;
+  for (let k = 0; k < 96; k++) {
+    const depth = (k * 0.25 - phase) * SPEED;
+    if (depth > AHEAD) break;
+    if (depth < 0) continue;
+    const s = scale_at(depth), y = y_of(depth);
+    ctx.strokeStyle = rgb(LAVENDER, 0.08 + 0.30 * s);
+    ctx.lineWidth = 1 + 2.5 * s;
+    for (let i = 0; i < 4; i++) {
+      const x0 = lane_x(i);
+      ctx.beginPath(); ctx.moveTo(x_of(x0, depth), y); ctx.lineTo(x_of(x0 + G.lane_width, depth), y); ctx.stroke();
+    }
+  }
+  ctx.globalCompositeOperation = 'lighter';
+  // The edges of the lanes.
+  for (let i = 0; i < 4; i++) {
+    const x0 = lane_x(i);
+    for (const x of [x0, x0 + G.lane_width]) {
+      for (const [spread, a] of [[6, 0.10], [1.6, 0.50]]) {
+        poly([[x_of(x, AHEAD) - spread, far_y], [x_of(x, AHEAD) + spread, far_y], [x + spread, G.judge_y], [x - spread, G.judge_y]],
+             vgrad(far_y, G.judge_y, rgb(LAVENDER, a * 0.2), rgb(LAVENDER, a)));
+      }
+    }
+  }
+  // The two rails of the road: cyan on the left, pink on the right.
+  for (const [x, col] of [[lane_x(0), CYAN], [lane_x(3) + G.lane_width, PINK]]) {
+    for (const [spread, a] of [[16, 0.08], [7, 0.24], [2, 1.0]]) {
+      poly([[x_of(x, AHEAD) - spread, far_y], [x_of(x, AHEAD) + spread, far_y], [x + spread, H], [x - spread, H]],
+           vgrad(far_y, H, rgb(col, a * 0.15), rgb(col, a)));
+    }
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+// Light in a lane: while its key is down, and for a moment after a hit.
+function drawBeams(down, laneAge) {
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 4; i++) {
+    const age = laneAge[i];
+    const hit = age >= 0 && age < 0.15 ? 1 - age / 0.15 : 0;
+    const a = Math.max(down[i] ? 0.20 : 0, hit * 0.42);
+    if (a <= 0) continue;
+    const x0 = lane_x(i), x1 = x0 + G.lane_width, reach = 520;
+    poly([[x_of(x0, reach), y_of(reach)], [x_of(x1, reach), y_of(reach)], [x1, G.judge_y], [x0, G.judge_y]],
+         vgrad(y_of(reach), G.judge_y, rgb(LANE[i], 0), rgb(LANE[i], a)));
+    poly([[x0, G.judge_y], [x1, G.judge_y], [x1, H], [x0, H]],
+         vgrad(G.judge_y, H, rgb(LANE[i], a * 1.2), rgb(LANE[i], a * 0.3)));
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+function drawNotes(now) {
+  for (const n of notes) {
+    const raw = depth_of(n.time, now);
+    if (raw > AHEAD) break;
+    const dead = n.grade !== null && n.at <= now && n.grade === 'miss';
+    const hit = n.grade !== null && n.at <= now && n.grade !== 'miss';
+    const held = n.hold && hit;
+    if (hit && !n.hold) continue;
+    const depth = held ? 0 : (raw >= 0 ? raw : Math.max(raw * 0.25, -0.6 * CAMERA));
+    const col = dead ? [110, 120, 150] : LANE[n.lane];
+    const x0 = lane_x(n.lane);
+    if (n.hold) {
+      const tail = Math.min(Math.max(depth_of(n.end, now), -0.6 * CAMERA), AHEAD);
+      const to = held ? 0 : depth;
+      if (to > tail) {
+        const b0 = x0 + G.hold_inset, b1 = x0 + G.lane_width - G.hold_inset, mid = (b0 + b1) / 2;
+        poly([[x_of(b0, tail), y_of(tail)], [x_of(b1, tail), y_of(tail)], [x_of(b1, to), y_of(to)], [x_of(b0, to), y_of(to)]],
+             vgrad(y_of(tail), y_of(to), rgb(col, 0.40), rgb(col, 0.90)));
+        poly([[x_of(mid - 5, tail), y_of(tail)], [x_of(mid + 5, tail), y_of(tail)], [x_of(mid + 5, to), y_of(to)], [x_of(mid - 5, to), y_of(to)]],
+             vgrad(y_of(tail), y_of(to), rgb(ICE, 0.12), rgb(ICE, 0.70)));
+      }
+    }
+    const y = y_of(depth), s = scale_at(depth);
+    if (y - G.note_height * s / 2 > H) continue;
+    const h = G.note_height * s, w = (G.lane_width - 2 * G.note_inset) * s;
+    const nx = x_of(x0 + G.note_inset, depth), top = y - h / 2;
+    const dim = 1 - (1 - Math.min(s, 1)) * 0.4;
+    const c = [col[0] * dim, col[1] * dim, col[2] * dim];
+    // A halo, then the face, then a white-hot core.
+    ctx.globalCompositeOperation = 'lighter';
+    rrect(nx - 9 * s, top - 9 * s, w + 18 * s, h + 18 * s, 14 * s);
+    ctx.fillStyle = rgb(col, 0.16 * dim); ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
+    rrect(nx, top, w, h, 8 * s);
+    ctx.fillStyle = vgrad(top, top + h, rgb(mix(c, [255, 255, 255], 0.5)), rgb(c)); ctx.fill();
+    rrect(nx + w * 0.04, top + h * 0.36, w * 0.92, h * 0.26, 4 * s);
+    ctx.fillStyle = rgb(ICE, 0.92 * dim); ctx.fill();
+    if (n.hold) { ctx.fillStyle = rgb(ICE, dim); ctx.fillRect(nx, top, w, Math.max(1.5, h * 0.14)); }
+  }
+}
+
+function drawReceptors(down) {
+  const rh = G.note_height * 2;
+  for (let i = 0; i < 4; i++) {
+    const x0 = lane_x(i) + G.note_inset, w = G.lane_width - 2 * G.note_inset;
+    rrect(x0, G.judge_y - rh / 2, w, rh, 9);
+    ctx.fillStyle = rgb(LANE[i], down[i] ? 0.30 : 0.10); ctx.fill();
+    ctx.lineWidth = 3; ctx.strokeStyle = rgb(LANE[i], down[i] ? 1 : 0.85); ctx.stroke();
+  }
+  ctx.globalCompositeOperation = 'lighter';
+  const g = ctx.createLinearGradient(FIELD_X, 0, FIELD_X + FIELD_W, 0);
+  g.addColorStop(0, rgb(CYAN, 0.9)); g.addColorStop(0.5, rgb(ICE, 0.9)); g.addColorStop(1, rgb(PINK, 0.9));
+  ctx.fillStyle = rgb(ICE, 0.10); ctx.fillRect(FIELD_X - 10, G.judge_y - 9, FIELD_W + 20, 18);
+  ctx.fillStyle = g; ctx.fillRect(FIELD_X - 10, G.judge_y - 1.5, FIELD_W + 20, 3);
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+// What a hit leaves behind: two frames of white, a ring that opens, sparks.
+function drawEffects(hits) {
+  ctx.globalCompositeOperation = 'lighter';
+  for (const h of hits) {
+    if (h.grade === 'miss') continue;
+    const a = h.age, lx = lane_x(h.lane);
+    const x0 = lx + G.note_inset, w = G.lane_width - 2 * G.note_inset, rh = G.note_height * 2;
+    if (a < 0.033) { ctx.fillStyle = rgb(ICE, 0.85); ctx.fillRect(lx, G.judge_y - 21, G.lane_width, 42); }
+    if (a < 0.22) {
+      const k = a / 0.22, grow = 1 + 0.7 * k, gw = w * grow, gh = rh * (1 + 0.9 * k);
+      rrect(x0 + (w - gw) / 2, G.judge_y - gh / 2, gw, gh, 10 * grow);
+      ctx.lineWidth = 4 * (1 - k) + 1; ctx.strokeStyle = rgb(LANE[h.lane], 0.9 * (1 - k)); ctx.stroke();
+    }
+    if (a < 0.32) {
+      const k = a / 0.32, cx = lx + G.lane_width / 2, cy = G.judge_y;
+      for (let j = 0; j < 10; j++) {
+        const r1 = hash(h.index * 31 + j), r2 = hash(h.index * 57 + j + 11);
+        const ang = -Math.PI * (0.08 + 0.84 * r1), v = 260 + 520 * r2;
+        const px = cx + Math.cos(ang) * v * a, py = cy + Math.sin(ang) * v * a + 900 * a * a;
+        const size = (5 + 5 * r2) * (1 - k);
+        ctx.fillStyle = rgb(j % 3 ? LANE[h.lane] : ICE, 1 - k);
+        ctx.fillRect(px - size / 2, py - size / 2, size, size);
+      }
+    }
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+// ------------------------------------------------------------------ the words and numbers
+const TITLE = '夏影 — 君の名は。 (中文标题测试)';
+const SANS = '"Noto Sans CJK SC", "Noto Sans", sans-serif';
+const MONO = '"DejaVu Sans Mono", "Noto Sans Mono", monospace';
+const clock = (us) => `${Math.floor(us / 60e6)}:${String(Math.floor(us / 1e6) % 60).padStart(2, '0')}`;
+
+function text(str, x, y, font, fill, align = 'left') {
+  ctx.font = font; ctx.fillStyle = fill; ctx.textAlign = align; ctx.textBaseline = 'top';
+  ctx.fillText(str, x, y);
+}
+
+function drawHud(now, sc) {
+  // The song's progress along the top edge.
+  const progress = Math.max(0, Math.min(1, now / (LOOP * 1e6)));
+  ctx.fillStyle = rgb(LAVENDER, 0.14); ctx.fillRect(0, 0, W, 3);
+  const pg = ctx.createLinearGradient(0, 0, W, 0);
+  pg.addColorStop(0, rgb(CYAN)); pg.addColorStop(1, rgb(PINK));
+  ctx.fillStyle = pg; ctx.fillRect(0, 0, W * progress, 3);
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.fillStyle = rgb(ICE, 0.9); ctx.fillRect(W * progress - 2, 0, 4, 3);
+  ctx.globalCompositeOperation = 'source-over';
+
+  // Score, accuracy and time, top left.
+  text('SCORE', 40, 24, `600 13px ${MONO}`, rgb(LAVENDER, 0.9));
+  const sg = ctx.createLinearGradient(0, 42, 0, 84);
+  sg.addColorStop(0, rgb(ICE)); sg.addColorStop(1, rgb(CYAN));
+  text(String(sc.points).padStart(7, '0'), 38, 42, `italic 800 40px ${SANS}`, sg);
+  const acc = sc.judged ? (100 * (sc.perfect + sc.great * 0.667 + sc.good * 0.333) / sc.judged).toFixed(2) : '100.00';
+  text(`ACC ${acc}%   ${clock(Math.max(now, 0))} / ${clock(LOOP * 1e6)}`, 40, 94, `600 13px ${MONO}`, rgb(LAVENDER, 0.9));
+  const counts = [['PERFECT', sc.perfect, GRADE.perfect], ['GREAT', sc.great, GRADE.great], ['GOOD', sc.good, GRADE.good], ['MISS', sc.miss, GRADE.miss]];
+  counts.forEach(([name, n, col], i) => {
+    const x = 40 + i * 118;
+    text(name, x, 118, `600 11px ${MONO}`, rgb(col, 0.85));
+    text(String(n), x, 134, `700 15px ${MONO}`, rgb(col, 1));
+  });
+
+  // The song, top right.
+  text(TITLE, W - 40, 24, `600 17px ${SANS}`, rgb(ICE, 0.95), 'right');
+  text('NOW PLAYING', W - 40, 50, `600 11px ${MONO}`, rgb(PINK, 0.9), 'right');
+
+  // The combo, in the middle of the road, knocked by a hit.
+  if (sc.combo > 0) {
+    const knocked = sc.last && now - sc.last.at < 80000;
+    const cg = ctx.createLinearGradient(0, 188, 0, 256);
+    cg.addColorStop(0, rgb(ICE)); cg.addColorStop(1, rgb(PINK));
+    ctx.save();
+    ctx.translate(W / 2, 222);
+    ctx.scale(knocked ? 1.12 : 1, knocked ? 1.12 : 1);
+    text(String(sc.combo), 0, -34, `italic 800 68px ${SANS}`, cg, 'center');
+    ctx.restore();
+    text('C O M B O', W / 2, 262, `700 14px ${MONO}`, rgb(ICE, 0.95), 'center');
+  }
+
+  // The latest judgement: a word with its colour split, and how far off it was.
+  if (sc.last) {
+    const age = (now - sc.last.at) / 1e6;
+    if (age >= 0 && age < 0.45) {
+      const pop = 1 + 0.28 * Math.max(0, 1 - age / 0.08);
+      const alpha = age < 0.3 ? 1 : 1 - (age - 0.3) / 0.15;
+      const name = sc.last.grade.toUpperCase();
+      ctx.save();
+      ctx.translate(W / 2, 318);
+      ctx.scale(pop, pop);
+      ctx.globalCompositeOperation = 'lighter';
+      text(name, -3, -18, `italic 800 36px ${SANS}`, rgb(CYAN, 0.85 * alpha), 'center');
+      text(name, 3, -18, `italic 800 36px ${SANS}`, rgb(PINK, 0.85 * alpha), 'center');
+      ctx.globalCompositeOperation = 'source-over';
+      text(name, 0, -18, `italic 800 36px ${SANS}`, rgb(GRADE[sc.last.grade], alpha), 'center');
+      ctx.restore();
+      if (sc.last.grade !== 'miss') {
+        const ms = sc.last.delta / 1000;
+        text(`${ms >= 0 ? '+' : ''}${ms.toFixed(1)} ms`, W / 2, 346, `600 13px ${MONO}`, rgb(ms < 0 ? CYAN : PINK, 0.95 * alpha), 'center');
+      }
+    }
+  }
+}
+
+// ------------------------------------------------------------------ one frame
+function draw(now) {
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  drawSky();
+  if (QUALITY > 0) {
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.drawImage(fbCanvas, 0, 0, W, H);
+    ctx.globalCompositeOperation = 'source-over';
+  }
+  drawSun();
+  drawFloor(now);
+  ctx.drawImage(vignette, 0, 0, W, H);
+  if (!SHOW_HUD) return;
+
+  const sc = scoreAt(now);
+  const laneAge = [-1, -1, -1, -1];
+  const hits = [];
+  for (const n of notes) {
+    if (n.at > now) break;
+    const age = (now - n.at) / 1e6;
+    if (age < laneAge[n.lane] || laneAge[n.lane] < 0) laneAge[n.lane] = age;
+    if (age < 0.35) hits.push({ lane: n.lane, age, grade: n.grade, index: n.index });
+  }
+  // A key is down while a note is being hit or a hold is held.
+  const down = [0, 1, 2, 3].map((i) => hits.some((h) => h.lane === i && h.age < 0.09) ||
+    notes.some((n) => n.hold && n.lane === i && n.grade !== 'miss' && n.time <= now && n.end > now));
+
+  drawRoad(now);
+  drawBeams(down, laneAge);
+  drawNotes(now);
+  drawReceptors(down);
+  drawEffects(hits);
+  drawHud(now, sc);
+  if (QUALITY >= 2) { ctx.fillStyle = ctx.createPattern(scan, 'repeat'); ctx.fillRect(0, 0, W, H); }
+}
+
+function step(t, dt) {
+  analyse(t, dt);
+  if (QUALITY > 0) feedbackStep(t, dt);
+}
+
+// ------------------------------------------------------------------ run
+if (FIXED_T !== null) {
+  // Build the feedback up from 2.5 s before the moment, at 60 frames a second.
+  for (let s = FIXED_T - 2.5; s < FIXED_T; s += 1 / 60) step(s, 1 / 60);
+  step(FIXED_T, 1 / 60);
+  draw(FIXED_T * 1e6);
+} else {
+  let last = performance.now();
+  const start = last - 4000;
+  const loop = () => {
+    const nowMs = performance.now();
+    const t = (nowMs - start) / 1000, dt = Math.min(0.05, (nowMs - last) / 1000);
+    last = nowMs;
+    step(t, dt);
+    draw(t * 1e6);
+    requestAnimationFrame(loop);
+  };
+  loop();
+}
+</script>
+</body>
+</html>

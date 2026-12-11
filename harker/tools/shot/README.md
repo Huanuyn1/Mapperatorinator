@@ -21,6 +21,8 @@ SDL_VIDEODRIVER=offscreen ./build/harker_shot build/shot/out
 | `released-early.png` | 长按提前松开(尾巴还留在场上,变灰) |
 | `debug.png` | 带开发者信息 |
 | `chinese.png` | 中文界面 |
+| `quality-1.png` | 同一个瞬间，路后面的可视化用轻量档 |
+| `quality-0.png` | 同一个瞬间，关掉可视化 |
 | `countdown.png` | 开打前的倒计时 |
 | `menu*.png` | 菜单的各个页面 |
 
@@ -48,6 +50,10 @@ python3 tools/shot/make_music.py build/shot/music
 
 因为走的是和游戏一样的 `Environment` / `Paint` / `Theme`,图里就是程序真正画的东西 ——
 包括颜色、字体、圆角、扫描线那些细节。
+
+打歌画面的图里还有路后面的可视化。它是反馈缓冲,画的是「上一秒半的音乐留下什么」,所以工具
+自己合成一段 120 BPM 的音轨(鼓、贝斯、镲、铺底)喂给它,并且在存图前先按 60 帧一秒画 90 帧。
+`countdown.png` 没有音乐,画面里也就没有光流。
 
 **用 software 渲染器是有意的**:它不依赖显卡,慢机器和无显示器的机器上都能跑。
 代价是比真实渲染慢,画面的锯齿也和真实渲染略有不同。

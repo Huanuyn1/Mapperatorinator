@@ -6,6 +6,8 @@
 //   SDL_VIDEODRIVER=offscreen ./shot OUTDIR
 #include <SDL3/SDL.h>
 
+#include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -38,6 +40,7 @@ struct Scenario {
   std::array<bool, kGameLanes> down;
   bool debug;
   const char* language = "english";
+  int quality = 2;  // how much of the picture behind the road is drawn
 };
 
 Chart make_chart() {
@@ -65,6 +68,59 @@ Chart make_chart() {
       {kBase + 1'180'000, kBase + 1'180'000, 3},
   };
   return chart;
+}
+
+// A track for the picture behind the road to listen to: a kick on every beat,
+// a snare on the off beats, hats, a bass line and a pad, at 120 BPM, sixteen
+// seconds long. The program plays the chart's own music; the screenshots have
+// none, so they make some.
+std::vector<float> make_music() {
+  constexpr int kRate = 48000;
+  constexpr double kSeconds = 16.0;
+  constexpr double kBeat = 0.5;
+  constexpr double kPi = 3.14159265358979323846;
+  std::vector<float> music(static_cast<std::size_t>(kRate * kSeconds), 0.0f);
+  std::uint32_t seed = 20261211u;
+  const auto noise = [&seed]() {
+    seed = seed * 1664525u + 1013904223u;
+    return static_cast<float>(seed >> 8) / 8388608.0f - 1.0f;
+  };
+  const auto add = [&](double start, double length, const auto& sample) {
+    const std::size_t count = static_cast<std::size_t>(length * kRate);
+    const std::size_t base = static_cast<std::size_t>(start * kRate);
+    for (std::size_t i = 0; i < count; ++i) {
+      music[(base + i) % music.size()] += sample(static_cast<double>(i) / kRate);
+    }
+  };
+  const double beats = kSeconds / kBeat;
+  for (int b = 0; b < beats; ++b) {
+    add(b * kBeat, 0.5, [](double t) {
+      return static_cast<float>(0.9 * std::sin(2.0 * kPi * (48.0 * t + 80.0 * 0.035 * (1.0 - std::exp(-t / 0.035)))) *
+                              std::exp(-t / 0.17));
+    });
+  }
+  for (int b = 1; b < beats; b += 2) {
+    add(b * kBeat, 0.3, [&](double t) { return 0.32f * noise() * static_cast<float>(std::exp(-t / 0.08)); });
+  }
+  for (int b = 0; b < beats * 2; ++b) {
+    add(b * kBeat / 2, 0.1, [&](double t) { return 0.10f * noise() * static_cast<float>(std::exp(-t / 0.018)); });
+  }
+  const double roots[4] = {55.0, 43.65, 65.41, 49.0};
+  for (int bar = 0; bar < static_cast<int>(kSeconds / (kBeat * 4)); ++bar) {
+    const double hz = roots[bar % 4];
+    for (int k = 0; k < 8; ++k) {
+      add(bar * kBeat * 4 + k * kBeat / 2, 0.24, [hz](double t) {
+        return static_cast<float>(0.38 * std::tanh(2.2 * std::sin(2.0 * kPi * hz * t)) * std::exp(-t / 0.16));
+      });
+    }
+    for (const double partial : {1.0, 1.189, 1.498, 2.0, 2.378}) {
+      add(bar * kBeat * 4, 2.0, [hz, partial](double t) {
+        return static_cast<float>(0.045 * std::sin(2.0 * kPi * hz * 4.0 * partial * t) *
+                                  std::min(1.0, t / 0.15) * std::exp(-t / 1.4));
+      });
+    }
+  }
+  return music;
 }
 
 // Writes what the renderer holds as a PNG. `calls` is how many drawing calls
@@ -228,9 +284,32 @@ int main(int argc, char** argv) {
       {"debug", -400'000, {}, {false, true, false, false}, true},
       // The words in Chinese, as they are when the menu is in Chinese.
       {"chinese", -400'000, {}, {false, false, false, false}, false, "chinese"},
+      // The same moment as `judged`, with less of the picture behind the
+      // road: the light version, and none at all.
+      {"quality-1",
+       -5'000,
+       {{4, Grade::Perfect, -3'000, false},
+        {5, Grade::Great, 8'000, false},
+        {6, Grade::Good, 20'000, false},
+        {7, Grade::Miss, 0, false}},
+       {false, false, false, false},
+       false,
+       "english",
+       1},
+      {"quality-0",
+       -5'000,
+       {{4, Grade::Perfect, -3'000, false},
+        {5, Grade::Great, 8'000, false},
+        {6, Grade::Good, 20'000, false},
+        {7, Grade::Miss, 0, false}},
+       {false, false, false, false},
+       false,
+       "english",
+       0},
   };
 
   Chart chart = make_chart();
+  const std::vector<float> music = make_music();
   Score score;
   score.perfect = 31;
   score.great = 5;
@@ -253,6 +332,8 @@ int main(int argc, char** argv) {
     state.clock = nullptr;
     state.audio_name = "null";
     state.sample_rate = 48000;
+    state.music = music.data();
+    state.music_frames = music.size();
     state.song_now = kBase + scenario.at;
     state.song_end = 60'000'000;
     state.host_now_ns = 10'000'000'000;
@@ -265,9 +346,19 @@ int main(int argc, char** argv) {
     settings.debug = scenario.debug;
     settings.language = scenario.language;
     settings.show_fps = false;
+    settings.quality = scenario.quality;
     view.set_settings(settings);
     view.set_state(&state);
     env.set_screen(&view);
+    // The picture behind the road is a feedback buffer: it holds what the
+    // last second and a half of music left in it. Those frames are drawn at
+    // 60 a second before the one that is saved.
+    constexpr int kWarmUp = 90;
+    for (int i = kWarmUp; i > 0; --i) {
+      state.song_now = kBase + scenario.at - static_cast<SongTime>(i) * 16'667;
+      state.host_now_ns = 10'000'000'000 - static_cast<std::int64_t>(i) * 16'666'667;
+      env.draw();
+    }
     ok = save(env, renderer, out + "/" + scenario.name + ".png") && ok;
   }
 

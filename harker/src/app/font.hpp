@@ -66,6 +66,11 @@ class Font {
   // and letter spacing does not change that.
   void draw(Paint& paint, float x, float y, std::string_view text, SDL_Color color,
             float scale = 1.0f, float spacing = 0.0f) const;
+  // The same, with the colour going from `top` at the top of the line to
+  // `bottom` at its foot, and every glyph leaning `slant` to the right (0.2
+  // is a slope of one in five).
+  void draw(Paint& paint, float x, float y, std::string_view text, SDL_Color top, SDL_Color bottom,
+            float scale, float spacing, float slant) const;
 
  private:
   SDL_Texture* texture_ = nullptr;

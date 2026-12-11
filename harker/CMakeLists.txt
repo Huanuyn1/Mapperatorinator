@@ -103,6 +103,7 @@ if(HARKER_BUILD_TESTS)
   # what the picture knows about the notes, and the geometry of the lanes.
   add_executable(harker_app_tests
     tests/app_tests.cpp
+    src/app/game/spectrum.cpp
     src/app/note_states.cpp
   )
   target_link_libraries(harker_app_tests PRIVATE harker_core harker_options)
@@ -155,6 +156,8 @@ if(HARKER_BUILD_GAME)
     src/app/config.cpp
     src/app/environment.cpp
     src/app/font.cpp
+    src/app/game/spectrum.cpp
+    src/app/game/visualizer.cpp
     src/app/library.cpp
     src/app/menu/draw.cpp
     src/app/menu/layout.cpp

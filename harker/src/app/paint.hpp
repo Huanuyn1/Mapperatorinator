@@ -33,6 +33,26 @@ class Paint {
   // and updating a texture, for instance.
   SDL_Renderer* renderer() const { return renderer_; }
 
+  // How the next calls combine with what is already on the canvas.
+  enum class Blend {
+    Alpha,     // over it
+    Add,       // light: can only make a pixel brighter
+    Multiply,  // darkens what is there by the colour that is drawn
+  };
+  // For the drawing that involves no texture: the flat geometry. Stays until
+  // the next call; `init` starts with Alpha.
+  void set_blend(Blend blend);
+  // For the drawing that involves a texture: a texture carries its own blend
+  // mode, so it is the texture that is set. Stays until the next call.
+  void set_texture_blend(SDL_Texture* texture, Blend blend);
+
+  // The size of the current target in the units the drawing calls take. The
+  // canvas is the logical pixels of the program; a render target may be
+  // smaller, and whether the logical scale is applied to it is the renderer's
+  // business. Whoever draws into a target asks for its size and draws in
+  // that, so that the picture lands on the same pixels either way.
+  SDL_FPoint target_size() const;
+
   // A texture to draw into, `width` by `height` logical pixels. Whoever gets
   // it owns it and has to destroy it.
   SDL_Texture* create_target(int width, int height);

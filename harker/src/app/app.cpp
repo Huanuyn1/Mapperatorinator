@@ -713,6 +713,9 @@ void App::draw_game(SongTime song_now, std::int64_t host_now_ns) {
   view_state.clock = &song_->clock;
   view_state.audio_name = audio_ != nullptr ? audio_->name() : "";
   view_state.sample_rate = kSampleRate;
+  // The picture behind the road reads the music at the song's position.
+  view_state.music = music_.data();
+  view_state.music_frames = music_.size();
   view_state.song_now = song_now;
   view_state.song_end = song_end_;
   view_state.host_now_ns = host_now_ns;
@@ -1003,6 +1006,8 @@ void App::apply_settings() {
     // information on.
     view_settings.debug = settings.debug || options_.debug;
     view_settings.language = settings.language;
+    // How much of the picture behind the road is drawn.
+    view_settings.quality = settings.quality;
     view_->set_settings(view_settings);
   }
   if (host_ != nullptr && settings.fullscreen != host_->fullscreen()) {

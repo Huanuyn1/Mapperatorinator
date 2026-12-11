@@ -21,7 +21,7 @@ struct MenuSettings {
   bool fullscreen = false;
   bool show_fps = true;
   std::string notes = "normal";      // "normal" or "hidden"
-  int quality = 1;                   // the 3D view: 0 low, 1 medium, 2 high
+  int quality = 1;                   // the picture behind the road: 0 none, 1 light, 2 full
   // Whether the game screen shows the numbers of the sound: the audio
   // backend, the error of the clock, the samples and the jumps. There is no
   // box for it in the menu; it is read from the file.

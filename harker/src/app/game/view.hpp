@@ -1,8 +1,9 @@
-// The playfield: the lanes, the notes and the heads-up display.
+// The playfield: the road, the notes and the heads-up display.
 //
 // It is a screen like the others: it draws into the frame it is given and
-// reads nothing but the state the program hands it. The look is flat colour
-// and hard edges: solid notes, a 1px judgement line, one accent.
+// reads nothing but the state the program hands it. The look is a vaporwave
+// dusk: a striped sun at the far end of a road of glass, and behind it the
+// picture of the music.
 #pragma once
 
 #include <SDL3/SDL.h>
@@ -13,9 +14,10 @@
 #include <string>
 #include <vector>
 
+#include "app/game/spectrum.hpp"
+#include "app/game/visualizer.hpp"
 #include "app/note_states.hpp"
 #include "app/screen.hpp"
-#include "app/ui/term.hpp"
 #include "core/chart.hpp"
 #include "core/judge.hpp"
 #include "core/song_clock.hpp"
@@ -39,6 +41,10 @@ struct ViewState {
   // When the most recent judgement was made.
   std::int64_t last_judgement_ns = 0;
   bool has_judgement = false;
+  // The decoded music (mono, at `sample_rate`), or null while nothing is
+  // playing. The picture behind the road reads it at `song_now`.
+  const float* music = nullptr;
+  std::size_t music_frames = 0;
 };
 
 // What the player can change about the playfield.
@@ -56,6 +62,8 @@ struct ViewSettings {
   // The language of the words on the screen: "english" or "chinese". It
   // follows the language of the menu.
   std::string language = "english";
+  // How much of the picture behind the road is drawn: 0 none, 1 light, 2 full.
+  int quality = 1;
 };
 
 class View : public Screen {
@@ -77,10 +85,12 @@ class View : public Screen {
   void stop_countdown();
 
  private:
-  // Builds the skin once: the note atlas, the judgement line's glow, and the
-  // receptor's rounded frame. All of them are baked textures, so that the
-  // picture is textures and text, not per-frame triangles.
-  void ensure_skin(Paint& paint, const Theme::Color& c, const Theme::Color::Term& tc);
+  // Bakes what does not change while a song plays: the faces of the notes,
+  // the glow of the judgement line, the receptor's frame, the sun, the
+  // vignette and the scanlines. All of them are textures, so that a frame is
+  // textures, text and a few flat shapes, not thousands of triangles.
+  void ensure_skin(Paint& paint, const Theme::Color::Vapor& v, const Theme::Layout::Game& g,
+                   int canvas_height);
 
   ViewSettings settings_;
   const ViewState* state_ = nullptr;
@@ -93,13 +103,29 @@ class View : public Screen {
   // judgements every frame; kept here only so that the lists do not have to
   // be allocated again every frame.
   NoteStates note_states_;
-  // The static backdrop (grid and glows), drawn once into a texture.
-  ui::Backdrop backdrop_;
-  // The notes, as one atlas of four faces; the judgement line's glow; and the
-  // receptor's rounded frame (white, tinted per lane).
+  // What the music is doing, and its picture.
+  game::Spectrum spectrum_;
+  game::Visualizer visualizer_;
+  // The level the picture behind the road is drawn at: the setting, lowered
+  // for good when the frame rate cannot keep up with it.
+  int level_ = 1;
+  int frames_drawn_ = 0;
+  // The song of the last frame, to notice that another one has begun.
+  const float* last_music_ = nullptr;
+  SongTime last_song_now_ = 0;
+  // The batches of a frame, kept so that a frame does not allocate.
+  std::vector<SDL_Vertex> batch_a_;
+  std::vector<SDL_Vertex> batch_b_;
+  std::vector<SDL_Vertex> batch_c_;
+  // The notes, as one atlas of four faces; the judgement line's glow; the
+  // receptor's rounded frame (white, tinted per lane); the sun; the vignette;
+  // the scanlines.
   SDL_Texture* note_atlas_ = nullptr;
   SDL_Texture* judge_tex_ = nullptr;
   SDL_Texture* receptor_tex_ = nullptr;
+  SDL_Texture* sun_tex_ = nullptr;
+  SDL_Texture* vignette_tex_ = nullptr;
+  SDL_Texture* scan_tex_ = nullptr;
 };
 
 }  // namespace harker::app

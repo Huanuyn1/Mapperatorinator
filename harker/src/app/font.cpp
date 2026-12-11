@@ -74,17 +74,22 @@ float Font::measure(std::string_view text, float scale, float spacing) const {
 
 void Font::draw(Paint& paint, float x, float y, std::string_view text, SDL_Color color,
                 float scale, float spacing) const {
+  draw(paint, x, y, text, color, color, scale, spacing, 0.0f);
+}
+
+void Font::draw(Paint& paint, float x, float y, std::string_view text, SDL_Color top,
+                SDL_Color bottom, float scale, float spacing, float slant) const {
   if (metrics_ == nullptr || texture_ == nullptr) {
     // SDL's debug font, scaled the same way the playfield does it. It only
     // has ASCII, and it draws a whole string at once: with letter spacing
-    // it is given one byte at a time.
+    // it is given one byte at a time. It has no gradient and does not lean.
     if (spacing == 0.0f) {
-      paint.debug_text(x, y, scale, color, text);
+      paint.debug_text(x, y, scale, top, text);
       return;
     }
     const float step = 8.0f * scale * (1.0f + spacing);
     for (const char byte : text) {
-      paint.debug_text(x, y, scale, color, std::string_view(&byte, 1));
+      paint.debug_text(x, y, scale, top, std::string_view(&byte, 1));
       x += step;
     }
     return;
@@ -92,8 +97,12 @@ void Font::draw(Paint& paint, float x, float y, std::string_view text, SDL_Color
 
   const float cell_w = static_cast<float>(metrics_->cell_w);
   const float cell_h = static_cast<float>(metrics_->cell_h);
-  const SDL_FColor tint = {static_cast<float>(color.r) / 255.0f, static_cast<float>(color.g) / 255.0f,
-                           static_cast<float>(color.b) / 255.0f, static_cast<float>(color.a) / 255.0f};
+  const auto tint_of = [](SDL_Color color) {
+    return SDL_FColor{static_cast<float>(color.r) / 255.0f, static_cast<float>(color.g) / 255.0f,
+                      static_cast<float>(color.b) / 255.0f, static_cast<float>(color.a) / 255.0f};
+  };
+  const SDL_FColor tint_top = tint_of(top);
+  const SDL_FColor tint_bottom = tint_of(bottom);
   // Every glyph of the string is two triangles in one of three lists, one
   // per atlas, so that a whole line is one call each instead of one call a
   // glyph. Letter spacing only moves the next glyph along.
@@ -145,10 +154,12 @@ void Font::draw(Paint& paint, float x, float y, std::string_view text, SDL_Color
     const float v0 = source.y / texture_h;
     const float u1 = (source.x + source.w) / texture_w;
     const float v1 = (source.y + source.h) / texture_h;
-    const SDL_Vertex top_left = {{x, y}, tint, {u0, v0}};
-    const SDL_Vertex top_right = {{x + w, y}, tint, {u1, v0}};
-    const SDL_Vertex bottom_right = {{x + w, y + h}, tint, {u1, v1}};
-    const SDL_Vertex bottom_left = {{x, y + h}, tint, {u0, v1}};
+    // A leaning glyph keeps its foot where it is and moves its head right.
+    const float lean = slant * h;
+    const SDL_Vertex top_left = {{x + lean, y}, tint_top, {u0, v0}};
+    const SDL_Vertex top_right = {{x + w + lean, y}, tint_top, {u1, v0}};
+    const SDL_Vertex bottom_right = {{x + w, y + h}, tint_bottom, {u1, v1}};
+    const SDL_Vertex bottom_left = {{x, y + h}, tint_bottom, {u0, v1}};
     out->insert(out->end(), {top_left, top_right, bottom_right, top_left, bottom_right, bottom_left});
     x += w * (1.0f + spacing);
   }
