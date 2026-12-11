@@ -26,10 +26,13 @@ constexpr std::size_t kJudgementLookback = 16;
 constexpr SongTime kMissAfter = 300'000;  // good window + input grace
 
 // How long each part of a hit lasts, in song time.
-constexpr SongTime kImpact = 33'000;       // the white block on the line: two frames
-constexpr SongTime kBeam = 150'000;        // the light up the lane dies away
+constexpr SongTime kFlash = 130'000;       // the burst of light on the key dies away
+constexpr SongTime kPop = 120'000;         // the note that was hit swells and is gone
+constexpr SongTime kKeyGlow = 180'000;     // the key stays lit this long after a hit
+constexpr SongTime kBeam = 220'000;        // the light up the lane dies away
 constexpr SongTime kRing = 220'000;        // the ring around the receptor opens
-constexpr SongTime kSparks = 320'000;      // the sparks fly and fade
+constexpr SongTime kRingSlow = 340'000;    // a second, thinner ring follows it
+constexpr SongTime kSparks = 380'000;      // the sparks fly and fade
 constexpr SongTime kComboPunch = 80'000;   // the combo number is knocked, and comes back
 constexpr SongTime kWord = 450'000;        // how long the word of a judgement stays
 
@@ -130,16 +133,20 @@ void flush(Paint& paint, const std::vector<SDL_Vertex>& shapes) {
   paint.geometry(shapes.data(), static_cast<int>(shapes.size()));
 }
 
+// How far the pixel at (px, py) is outside the rounded rectangle `w` by `h`
+// with corner radius `r`: negative inside it, positive outside.
+float rounded_rect_edge(float px, float py, float w, float h, float r) {
+  const float dx = std::fabs(px - w / 2.0f) - (w / 2.0f - r);
+  const float dy = std::fabs(py - h / 2.0f) - (h / 2.0f - r);
+  return std::sqrt(std::max(dx, 0.0f) * std::max(dx, 0.0f) + std::max(dy, 0.0f) * std::max(dy, 0.0f)) +
+         std::min(std::max(dx, dy), 0.0f) - r;
+}
+
 // How much of the pixel at (px, py) is inside the rounded rectangle `w` by
 // `h` with corner radius `r`: 1 fully inside, 0 fully outside, and a one
 // pixel fade at the edges. This is the anti-aliasing the baked faces get.
 float rounded_rect_coverage(float px, float py, float w, float h, float r) {
-  const float cx = std::clamp(px, r, w - r);
-  const float cy = std::clamp(py, r, h - r);
-  const float dx = px - cx;
-  const float dy = py - cy;
-  const float dist = std::sqrt(dx * dx + dy * dy) - r;
-  return std::clamp(0.5f - dist, 0.0f, 1.0f);
+  return std::clamp(0.5f - rounded_rect_edge(px, py, w, h, r), 0.0f, 1.0f);
 }
 
 // One note as a textured quad cut from the atlas: lane `lane`'s block, tinted
@@ -175,10 +182,28 @@ void append_receptor(std::vector<SDL_Vertex>& out, float x0, float top, float w,
   out.insert(out.end(), quad, quad + 6);
 }
 
+// The same for a whole texture of its own, with a tint of its own: the burst
+// of a hit, the light that fills a key.
+void append_sprite(std::vector<SDL_Vertex>& out, float x0, float top, float w, float h,
+                   SDL_FColor tint) {
+  const SDL_Vertex quad[6] = {
+      {{x0, top}, tint, {0.0f, 0.0f}},       {{x0 + w, top}, tint, {1.0f, 0.0f}},
+      {{x0 + w, top + h}, tint, {1.0f, 1.0f}}, {{x0, top}, tint, {0.0f, 0.0f}},
+      {{x0 + w, top + h}, tint, {1.0f, 1.0f}}, {{x0, top + h}, tint, {0.0f, 1.0f}},
+  };
+  out.insert(out.end(), quad, quad + 6);
+}
+
+SDL_FColor to_fcolor(SDL_Color color, float alpha) {
+  return SDL_FColor{static_cast<float>(color.r) / 255.0f, static_cast<float>(color.g) / 255.0f,
+                    static_cast<float>(color.b) / 255.0f, std::clamp(alpha, 0.0f, 1.0f)};
+}
+
 }  // namespace
 
 View::~View() {
-  for (SDL_Texture* texture : {note_atlas_, judge_tex_, receptor_tex_, sun_tex_, vignette_tex_, scan_tex_}) {
+  for (SDL_Texture* texture : {note_atlas_, judge_tex_, receptor_tex_, key_fill_tex_, burst_tex_, sun_tex_,
+                               vignette_tex_, scan_tex_}) {
     if (texture != nullptr) SDL_DestroyTexture(texture);
   }
 }
@@ -188,65 +213,65 @@ void View::ensure_skin(Paint& paint, const Theme::Color::Vapor& v, const Theme::
   if (note_atlas_ != nullptr) return;
 
   // The notes: four columns side by side, one per lane, and two rows. Above,
-  // the face: a rounded block with a lit top edge, the colour of the lane, a
-  // hot band through the middle and a darker foot, anti-aliased on every
-  // edge. Below, the halo: the colour of the lane, brightest in the middle
-  // and gone at the rim. Baked once, so a note is one textured quad.
+  // the face: a rounded block of the lane's colour, lit along its top and
+  // shaded at its foot, with a glass rim, a line of gloss and a light tube
+  // through the middle. Below, the halo: the colour of the lane, brightest
+  // under the face and gone at the rim. Four times the size they are drawn
+  // at, so that the detail survives the perspective; baked once, so a note
+  // is one textured quad.
   {
-    constexpr int kBlock = 64;
-    constexpr int kHeight = 32;
-    constexpr int kRadius = 8;
-    SDL_Surface* surface = SDL_CreateSurface(kBlock * kGameLanes, kHeight * 2, SDL_PIXELFORMAT_RGBA32);
+    constexpr int kCell = 256;
+    constexpr int kFace = 64;
+    constexpr float kRadius = 20.0f;
+    constexpr float kRim = 18.0f;  // how far inside its cell the halo's face sits: the glow's reach
+    SDL_Surface* surface = SDL_CreateSurface(kCell * kGameLanes, kFace * 2, SDL_PIXELFORMAT_RGBA32);
     if (surface != nullptr) {
       for (int lane = 0; lane < kGameLanes; ++lane) {
-        const int bx = lane * kBlock;
+        const int bx = lane * kCell;
         const SDL_Color base = v.lane[static_cast<std::size_t>(lane)];
-        const SDL_Color lit = towards(base, v.text, 0.7f);
-        const SDL_Color hot = towards(base, v.text, 0.78f);
-        const SDL_Color dark = towards(base, v.glass, 0.5f);
-        for (int y = 0; y < kHeight; ++y) {
-          for (int x = 0; x < kBlock; ++x) {
-            const float coverage =
-                rounded_rect_coverage(static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f,
-                                      static_cast<float>(kBlock), static_cast<float>(kHeight),
-                                      static_cast<float>(kRadius));
+        const SDL_Color lit = towards(base, v.text, 0.5f);
+        const SDL_Color hot = towards(base, v.text, 0.9f);
+        const SDL_Color dark = towards(base, v.glass, 0.38f);
+        for (int y = 0; y < kFace; ++y) {
+          for (int x = 0; x < kCell; ++x) {
+            const float px = static_cast<float>(x) + 0.5f;
+            const float py = static_cast<float>(y) + 0.5f;
+            const float edge = rounded_rect_edge(px, py, kCell, kFace, kRadius);
+            // The halo row: the face's shape, shrunk by the rim, and from
+            // there fading out to nothing at the border of its cell. The
+            // cell is the face plus the glow's reach on every side.
+            const float shrunk =
+                rounded_rect_edge(px - kRim, py - kRim, kCell - 2.0f * kRim, kFace - 2.0f * kRim, 8.0f);
+            const float glow = std::clamp(1.0f - std::max(shrunk, 0.0f) / kRim, 0.0f, 1.0f);
+            SDL_WriteSurfacePixel(surface, bx + x, kFace + y, lit.r, lit.g, lit.b,
+                                  static_cast<Uint8>(255.0f * glow * glow));
+            const float coverage = std::clamp(0.5f - edge, 0.0f, 1.0f);
             if (coverage <= 0.0f) {
               SDL_WriteSurfacePixel(surface, bx + x, y, 0, 0, 0, 0);
               continue;
             }
-            const float t = static_cast<float>(y) / static_cast<float>(kHeight - 1);
-            SDL_Color color;
-            if (t < 0.16f) {
-              color = towards(lit, base, t / 0.16f);
-            } else if (t < 0.42f) {
-              color = base;
-            } else if (t < 0.49f) {
-              color = towards(base, hot, (t - 0.42f) / 0.07f);
-            } else if (t < 0.60f) {
-              color = hot;
-            } else if (t < 0.67f) {
-              color = towards(hot, base, (t - 0.60f) / 0.07f);
-            } else {
-              color = towards(base, dark, (t - 0.67f) / 0.33f);
-            }
+            const float t = py / static_cast<float>(kFace);
+            // The body: lit at the top, the lane's colour in the middle,
+            // shaded at the foot.
+            SDL_Color color =
+                t < 0.45f ? towards(lit, base, t / 0.45f) : towards(base, dark, (t - 0.45f) / 0.55f);
+            // A glass rim: the outermost pixels are lighter, most of all
+            // along the top.
+            const float rim = std::clamp(1.0f + edge / 4.0f, 0.0f, 1.0f);
+            color = towards(color, v.text, rim * (0.75f - 0.45f * t));
+            // A line of gloss under the top edge, fading towards the ends.
+            const float gloss =
+                std::clamp(1.0f - std::fabs(py - kFace * 0.17f) / 2.2f, 0.0f, 1.0f) *
+                std::clamp(std::min(px - kRadius, static_cast<float>(kCell) - kRadius - px) / 24.0f, 0.0f, 1.0f);
+            color = towards(color, v.text, gloss * 0.7f);
+            // The light tube through the middle, with a glow around it.
+            const float tube = rounded_rect_edge(px - kCell * 0.10f, py - kFace * 0.35f, kCell * 0.80f,
+                                                kFace * 0.30f, kFace * 0.15f);
+            const float aura = std::clamp(1.0f - std::max(tube, 0.0f) / 12.0f, 0.0f, 1.0f);
+            color = towards(color, hot, aura * aura * 0.45f);
+            color = towards(color, hot, std::clamp(0.5f - tube, 0.0f, 1.0f));
             SDL_WriteSurfacePixel(surface, bx + x, y, color.r, color.g, color.b,
                                   static_cast<Uint8>(255.0f * coverage));
-          }
-        }
-        // The halo: how far a pixel is outside a smaller rounded block in
-        // the middle, as a share of the rim.
-        constexpr float kRim = 9.0f;
-        constexpr float kHalfW = static_cast<float>(kBlock) / 2.0f - kRim;
-        constexpr float kHalfH = static_cast<float>(kHeight) / 2.0f - kRim;
-        constexpr float kInner = 6.0f;
-        for (int y = 0; y < kHeight; ++y) {
-          for (int x = 0; x < kBlock; ++x) {
-            const float dx = std::max(std::fabs(static_cast<float>(x) + 0.5f - static_cast<float>(kBlock) / 2.0f) - (kHalfW - kInner), 0.0f);
-            const float dy = std::max(std::fabs(static_cast<float>(y) + 0.5f - static_cast<float>(kHeight) / 2.0f) - (kHalfH - kInner), 0.0f);
-            const float outside = std::sqrt(dx * dx + dy * dy) - kInner;
-            const float glow = std::clamp(1.0f - outside / kRim, 0.0f, 1.0f);
-            SDL_WriteSurfacePixel(surface, bx + x, kHeight + y, lit.r, lit.g, lit.b,
-                                  static_cast<Uint8>(255.0f * glow * glow));
           }
         }
       }
@@ -281,32 +306,57 @@ void View::ensure_skin(Paint& paint, const Theme::Color::Vapor& v, const Theme::
     }
   }
 
-  // The receptor: a white rounded frame, anti-aliased, tinted per lane when it
-  // is drawn. It is the outline of where a note lands.
+  // The receptor: the key a note lands on. A white rounded frame, brighter
+  // along its top, over a faint fill; tinted per lane when it is drawn. With
+  // it, the light that fills the key when it is pressed, brightest at its
+  // foot. And the burst of a hit: a soft disc of light.
   {
-    constexpr int kRecW = 64;
-    constexpr int kRecH = 32;
-    constexpr int kRecR = 8;
-    constexpr int kRecBorder = 3;
+    constexpr int kRecW = 128;
+    constexpr int kRecH = 64;
+    constexpr float kRecR = 14.0f;
+    constexpr float kRecBorder = 4.0f;
     SDL_Surface* rec = SDL_CreateSurface(kRecW, kRecH, SDL_PIXELFORMAT_RGBA32);
-    if (rec != nullptr) {
+    SDL_Surface* fill = SDL_CreateSurface(kRecW, kRecH, SDL_PIXELFORMAT_RGBA32);
+    if (rec != nullptr && fill != nullptr) {
       for (int y = 0; y < kRecH; ++y) {
         for (int x = 0; x < kRecW; ++x) {
-          const float outer = rounded_rect_coverage(static_cast<float>(x) + 0.5f,
-                                                    static_cast<float>(y) + 0.5f,
-                                                    static_cast<float>(kRecW),
-                                                    static_cast<float>(kRecH), static_cast<float>(kRecR));
-          const float inner = rounded_rect_coverage(
-              static_cast<float>(x) + 0.5f - kRecBorder, static_cast<float>(y) + 0.5f - kRecBorder,
-              static_cast<float>(kRecW - 2 * kRecBorder), static_cast<float>(kRecH - 2 * kRecBorder),
-              static_cast<float>(std::max(kRecR - kRecBorder, 1)));
-          const float border = std::clamp(outer - inner, 0.0f, 1.0f);
-          SDL_WriteSurfacePixel(rec, x, y, 255, 255, 255, static_cast<Uint8>(255.0f * border));
+          const float px = static_cast<float>(x) + 0.5f;
+          const float py = static_cast<float>(y) + 0.5f;
+          const float t = py / static_cast<float>(kRecH);
+          const float outer = rounded_rect_coverage(px, py, kRecW, kRecH, kRecR);
+          const float inner = rounded_rect_coverage(px - kRecBorder, py - kRecBorder,
+                                                   kRecW - 2.0f * kRecBorder, kRecH - 2.0f * kRecBorder,
+                                                   kRecR - kRecBorder);
+          const float frame = std::clamp(outer - inner, 0.0f, 1.0f) * (1.0f - 0.3f * t) + inner * 0.10f;
+          SDL_WriteSurfacePixel(rec, x, y, 255, 255, 255, static_cast<Uint8>(255.0f * std::min(frame, 1.0f)));
+          const float lit = inner * (0.20f + 0.80f * t * t);
+          SDL_WriteSurfacePixel(fill, x, y, 255, 255, 255, static_cast<Uint8>(255.0f * lit));
         }
       }
       receptor_tex_ = SDL_CreateTextureFromSurface(paint.renderer(), rec);
-      SDL_DestroySurface(rec);
-      if (receptor_tex_ != nullptr) SDL_SetTextureScaleMode(receptor_tex_, SDL_SCALEMODE_LINEAR);
+      key_fill_tex_ = SDL_CreateTextureFromSurface(paint.renderer(), fill);
+    }
+    if (rec != nullptr) SDL_DestroySurface(rec);
+    if (fill != nullptr) SDL_DestroySurface(fill);
+    for (SDL_Texture* texture : {receptor_tex_, key_fill_tex_}) {
+      if (texture != nullptr) SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_LINEAR);
+    }
+  }
+  {
+    constexpr int kBurst = 64;
+    constexpr float kMiddle = static_cast<float>(kBurst) / 2.0f;
+    SDL_Surface* burst = SDL_CreateSurface(kBurst, kBurst, SDL_PIXELFORMAT_RGBA32);
+    if (burst != nullptr) {
+      for (int y = 0; y < kBurst; ++y) {
+        for (int x = 0; x < kBurst; ++x) {
+          const float r = std::hypot(static_cast<float>(x) + 0.5f - kMiddle, static_cast<float>(y) + 0.5f - kMiddle) / kMiddle;
+          const float glow = std::clamp(1.0f - r, 0.0f, 1.0f);
+          SDL_WriteSurfacePixel(burst, x, y, 255, 255, 255, static_cast<Uint8>(255.0f * glow * glow));
+        }
+      }
+      burst_tex_ = SDL_CreateTextureFromSurface(paint.renderer(), burst);
+      SDL_DestroySurface(burst);
+      if (burst_tex_ != nullptr) SDL_SetTextureScaleMode(burst_tex_, SDL_SCALEMODE_LINEAR);
     }
   }
 
@@ -645,7 +695,7 @@ void View::draw(Frame& frame) {
                               ? 1.0f - static_cast<float>(age) / static_cast<float>(kBeam)
                               : 0.0f;
       const bool down = lane < kGameLanes && state.lane_down[static_cast<std::size_t>(lane)];
-      const float amount = std::max(down ? 0.20f : 0.0f, flash * 0.42f);
+      const float amount = std::max(down ? 0.20f : 0.0f, flash * 0.50f);
       if (amount <= 0.0f) continue;
       const float x0 = field.lane_x(lane);
       const float x1 = x0 + g.lane_width;
@@ -662,17 +712,22 @@ void View::draw(Frame& frame) {
     paint.set_blend(Paint::Blend::Alpha);
   }
 
-  // The notes are baked faces cut from one atlas: a lit top edge, the colour
-  // of the lane, a white-hot band. Each wears a halo of its own face, larger
-  // and faint. A hold is the same head plus a translucent column with a bright
-  // core. A missed note keeps falling, in grey.
+  // The notes are baked faces cut from one atlas: a block of the lane's
+  // colour, lit along the top, with a glass rim and a light tube through the
+  // middle. Under each is a soft shadow, and around it a glow of its colour.
+  // A hold is the same head plus a translucent column with a bright core. A
+  // missed note keeps falling, in grey.
   if (!settings_.hide_notes) {
     auto& heads = batch_a_;
     auto& holds = batch_b_;
     auto& halos = batch_c_;
+    auto& shadows = batch_d_;
+    auto& pops = batch_e_;
     heads.clear();
     holds.clear();
     halos.clear();
+    shadows.clear();
+    pops.clear();
     const auto draw_note = [&](const Note& note, NoteState note_state, bool tail_on_the_way) {
       const int lane = note.lane;
       if (lane < 0 || lane >= lanes) return;
@@ -725,9 +780,11 @@ void View::draw(Frame& frame) {
       const SDL_FColor tint = dead ? SDL_FColor{0.42f, 0.48f, 0.58f, 1.0f}
                                    : SDL_FColor{dim, dim, dim, 1.0f};
       if (!dead) {
-        const float reach = 11.0f * s;
+        const float reach = 14.0f * s;
+        append_note_sprite(shadows, lane, x0 - reach, top - reach + 9.0f * s, w + 2.0f * reach,
+                           h + 2.0f * reach, SDL_FColor{0.0f, 0.0f, 0.0f, 0.60f}, true);
         append_note_sprite(halos, lane, x0 - reach, top - reach, w + 2.0f * reach, h + 2.0f * reach,
-                           SDL_FColor{1.0f, 1.0f, 1.0f, 0.60f * dim}, true);
+                           SDL_FColor{1.0f, 1.0f, 1.0f, 0.40f * dim}, true);
       }
       append_note_sprite(heads, lane, x0, top, w, h, tint, false);
       // A hold wears a bright cap on its head: it is not a tap, it has to be
@@ -755,15 +812,34 @@ void View::draw(Frame& frame) {
         draw_note(chart.notes[index], note_states_.state[index], true);
       }
     }
-    // All the heads in one textured batch, their halos in another, and the
-    // hold columns in one flat one.
+    // A note that was just hit does not vanish: it swells and fades.
+    for (std::size_t back = 0; back < state.results->size() && back < kJudgementLookback; ++back) {
+      const Judgement& j = (*state.results)[state.results->size() - 1 - back];
+      if (j.note >= chart.notes.size() || j.grade == Grade::Miss || j.tail) continue;
+      const Note& note = chart.notes[j.note];
+      if (note.lane < 0 || note.lane >= lanes) continue;
+      const SongTime age = state.song_now - judged_at(note, j);
+      if (age < 0 || age >= kPop) continue;
+      const float k = static_cast<float>(age) / static_cast<float>(kPop);
+      const float w = (g.lane_width - 2.0f * g.note_inset) * (1.0f + 0.45f * k);
+      const float h = g.note_height * (1.0f + 0.9f * k);
+      append_note_sprite(pops, note.lane, field.lane_x(note.lane) + g.lane_width / 2.0f - w / 2.0f,
+                         g.judge_y - h / 2.0f, w, h,
+                         SDL_FColor{1.0f, 1.0f, 1.0f, 0.9f * (1.0f - k) * (1.0f - k)}, false);
+    }
+    // The shadows, the hold columns, the glows, the notes that were hit and
+    // the heads: four batches of the atlas around one flat one.
     if (note_atlas_ != nullptr) {
+      paint.geometry(note_atlas_, shadows.data(), static_cast<int>(shadows.size()));
+      flush(paint, holds);
       paint.set_texture_blend(note_atlas_, Paint::Blend::Add);
       paint.geometry(note_atlas_, halos.data(), static_cast<int>(halos.size()));
+      paint.geometry(note_atlas_, pops.data(), static_cast<int>(pops.size()));
       paint.set_texture_blend(note_atlas_, Paint::Blend::Alpha);
       paint.geometry(note_atlas_, heads.data(), static_cast<int>(heads.size()));
+    } else {
+      flush(paint, holds);
     }
-    flush(paint, holds);
   }
 
   // The judgement line and, on each lane, the receptor — the outline of where
@@ -775,21 +851,35 @@ void View::draw(Frame& frame) {
                                           field.field_width() + 20.0f, 16.0f});
     }
     auto& receptors = batch_a_;
+    auto& fills = batch_b_;
     receptors.clear();
+    fills.clear();
     // The receptor is taller than the note and centred on the judgement line,
-    // so the landing spot reads clearly and grows evenly up and down.
+    // so the landing spot reads clearly and grows evenly up and down. A key
+    // that is down, or was struck a moment ago, fills with light.
     const float receptor_h = g.note_height * 2.0f;
     for (int lane = 0; lane < lanes; ++lane) {
       const float x0 = field.lane_x(lane) + g.note_inset;
       const float w = g.lane_width - 2.0f * g.note_inset;
       const bool down = lane < kGameLanes && state.lane_down[static_cast<std::size_t>(lane)];
+      const SongTime age = hits.age[static_cast<std::size_t>(lane)];
+      const bool struck = age >= 0 && age < kKeyGlow && hits.grade[static_cast<std::size_t>(lane)] != Grade::Miss;
+      const float glow = struck ? 1.0f - static_cast<float>(age) / static_cast<float>(kKeyGlow) : 0.0f;
       append_receptor(receptors, x0, g.judge_y - receptor_h / 2.0f, w, receptor_h,
-                      with_alpha(lane_color(lane), down ? 1.0f : 0.85f));
+                      with_alpha(lane_color(lane), down || struck ? 1.0f : 0.8f));
+      const float lit = std::max(down ? 0.5f : 0.0f, glow);
+      if (lit > 0.0f) {
+        append_receptor(fills, x0, g.judge_y - receptor_h / 2.0f, w, receptor_h,
+                        with_alpha(lane_color(lane), lit));
+      }
     }
     if (receptor_tex_ != nullptr) {
       paint.geometry(receptor_tex_, receptors.data(), static_cast<int>(receptors.size()));
     }
-    // The line itself, cyan at one end, white in the middle, pink at the other.
+    if (key_fill_tex_ != nullptr) {
+      paint.geometry(key_fill_tex_, fills.data(), static_cast<int>(fills.size()));
+    }
+    // The line itself, mint at one end, white in the middle, amber at the other.
     auto& line = batch_a_;
     line.clear();
     const float x0 = field.field_x() - 10.0f;
@@ -804,34 +894,47 @@ void View::draw(Frame& frame) {
     flush(paint, line);
   }
 
-  // What a hit leaves behind: two frames of white on the line, a ring that
-  // opens around the receptor, and sparks.
+  // What a hit leaves behind: a burst of light on the key, two rings that
+  // open around it, and sparks.
   {
-    auto& flashes = batch_a_;
-    auto& sparks = batch_b_;
-    auto& rings = batch_c_;
-    flashes.clear();
+    auto& sparks = batch_a_;
+    auto& rings = batch_b_;
+    auto& bursts = batch_c_;
     sparks.clear();
     rings.clear();
+    bursts.clear();
     const float receptor_h = g.note_height * 2.0f;
+    const float key_w = g.lane_width - 2.0f * g.note_inset;
     for (int lane = 0; lane < lanes; ++lane) {
       const SongTime age = hits.age[static_cast<std::size_t>(lane)];
-      if (age < 0 || age >= kImpact || hits.grade[static_cast<std::size_t>(lane)] == Grade::Miss) continue;
-      ui::rect(flashes, field.lane_x(lane), g.judge_y - half * 1.1f, g.lane_width, g.note_height * 1.1f,
-               with_alpha(v.text, 0.85f));
+      if (age < 0 || hits.grade[static_cast<std::size_t>(lane)] == Grade::Miss) continue;
+      const float cx = field.lane_x(lane) + g.lane_width / 2.0f;
+      if (age < kFlash) {
+        // The burst: white at the first instant, the lane's colour as it fades.
+        const float k = static_cast<float>(age) / static_cast<float>(kFlash);
+        const float w = g.lane_width * (1.3f + 0.5f * k);
+        const float h = g.note_height * (2.6f + 1.2f * k);
+        append_sprite(bursts, cx - w / 2.0f, g.judge_y - h / 2.0f, w, h,
+                      to_fcolor(towards(v.text, lane_color(lane), k), 0.9f * (1.0f - k) * (1.0f - k)));
+      }
+      if (age < kRing) {
+        const float k = static_cast<float>(age) / static_cast<float>(kRing);
+        const float grown_w = key_w * (1.0f + 0.8f * k);
+        const float grown_h = receptor_h * (1.0f + 1.0f * k);
+        append_receptor(rings, cx - grown_w / 2.0f, g.judge_y - grown_h / 2.0f, grown_w, grown_h,
+                        with_alpha(lane_color(lane), 0.95f * (1.0f - k)));
+      }
+      if (age < kRingSlow) {
+        // The second ring opens further and is fainter.
+        const float k = static_cast<float>(age) / static_cast<float>(kRingSlow);
+        const float grown_w = key_w * (1.0f + 1.3f * k);
+        const float grown_h = receptor_h * (1.0f + 1.6f * k);
+        append_receptor(rings, cx - grown_w / 2.0f, g.judge_y - grown_h / 2.0f, grown_w, grown_h,
+                        with_alpha(lane_color(lane), 0.5f * (1.0f - k) * (1.0f - k)));
+      }
     }
-    for (int lane = 0; lane < lanes; ++lane) {
-      const SongTime age = hits.age[static_cast<std::size_t>(lane)];
-      if (age < 0 || age >= kRing || hits.grade[static_cast<std::size_t>(lane)] == Grade::Miss) continue;
-      const float k = static_cast<float>(age) / static_cast<float>(kRing);
-      const float w = g.lane_width - 2.0f * g.note_inset;
-      const float grown_w = w * (1.0f + 0.7f * k);
-      const float grown_h = receptor_h * (1.0f + 0.9f * k);
-      append_receptor(rings, field.lane_x(lane) + g.note_inset + (w - grown_w) / 2.0f,
-                      g.judge_y - grown_h / 2.0f, grown_w, grown_h,
-                      with_alpha(lane_color(lane), 0.9f * (1.0f - k)));
-    }
-    // The sparks of the latest hits: ten a hit, each on a path of its own.
+    // The sparks of the latest hits: fourteen a hit, each on a path of its
+    // own and drawn as a streak along it.
     for (std::size_t back = 0; back < state.results->size() && back < kJudgementLookback; ++back) {
       const Judgement& j = (*state.results)[state.results->size() - 1 - back];
       if (j.note >= chart.notes.size() || j.grade == Grade::Miss || j.tail) continue;
@@ -842,24 +945,28 @@ void View::draw(Frame& frame) {
       const float a = static_cast<float>(age) / 1.0e6f;
       const float k = a / (static_cast<float>(kSparks) / 1.0e6f);
       const float cx = field.lane_x(note.lane) + g.lane_width / 2.0f;
-      for (int i = 0; i < 10; ++i) {
+      for (int i = 0; i < 14; ++i) {
         const std::uint32_t seed = j.note * 64u + static_cast<std::uint32_t>(i);
         const float r1 = scatter(seed);
         const float r2 = scatter(seed + 977u);
-        const float angle = -kPi * (0.08f + 0.84f * r1);
-        const float velocity = 260.0f + 520.0f * r2;
-        const float px = cx + std::cos(angle) * velocity * a;
-        const float py = g.judge_y + std::sin(angle) * velocity * a + 900.0f * a * a;
-        const float size = (5.0f + 5.0f * r2) * (1.0f - k);
-        ui::rect(sparks, px - size / 2.0f, py - size / 2.0f, size, size,
-                 with_alpha(i % 3 != 0 ? lane_color(note.lane) : v.text, 1.0f - k));
+        const float angle = -kPi * (0.06f + 0.88f * r1);
+        const float velocity = 300.0f + 620.0f * r2;
+        const auto place = [&](float t) {
+          return geometry::Vec2{cx + std::cos(angle) * velocity * t,
+                                g.judge_y + std::sin(angle) * velocity * t + 900.0f * t * t};
+        };
+        Paint::append_line(sparks, place(std::max(a - 0.035f, 0.0f)), place(a), 1.5f + 2.5f * (1.0f - k),
+                           with_alpha(i % 3 != 0 ? lane_color(note.lane) : v.text,
+                                      0.9f * std::pow(1.0f - k, 1.5f)));
       }
     }
-    flush(paint, flashes);
     if (receptor_tex_ != nullptr) {
       paint.geometry(receptor_tex_, rings.data(), static_cast<int>(rings.size()));
     }
     paint.set_blend(Paint::Blend::Add);
+    if (burst_tex_ != nullptr) {
+      paint.geometry(burst_tex_, bursts.data(), static_cast<int>(bursts.size()));
+    }
     flush(paint, sparks);
     paint.set_blend(Paint::Blend::Alpha);
   }

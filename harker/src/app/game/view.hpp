@@ -117,12 +117,17 @@ class View : public Screen {
   std::vector<SDL_Vertex> batch_a_;
   std::vector<SDL_Vertex> batch_b_;
   std::vector<SDL_Vertex> batch_c_;
-  // The notes, as one atlas of four faces; the judgement line's glow; the
-  // receptor's rounded frame (white, tinted per lane); the sun; the vignette;
-  // the scanlines.
+  std::vector<SDL_Vertex> batch_d_;
+  std::vector<SDL_Vertex> batch_e_;
+  // The notes, as one atlas of four faces and four halos; the judgement
+  // line's glow; the receptor's rounded frame and the light that fills it
+  // when it is pressed (both white, tinted per lane); the burst of a hit; the
+  // sun; the vignette; the scanlines.
   SDL_Texture* note_atlas_ = nullptr;
   SDL_Texture* judge_tex_ = nullptr;
   SDL_Texture* receptor_tex_ = nullptr;
+  SDL_Texture* key_fill_tex_ = nullptr;
+  SDL_Texture* burst_tex_ = nullptr;
   SDL_Texture* sun_tex_ = nullptr;
   SDL_Texture* vignette_tex_ = nullptr;
   SDL_Texture* scan_tex_ = nullptr;

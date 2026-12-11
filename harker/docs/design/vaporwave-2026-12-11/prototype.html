@@ -517,26 +517,57 @@ function drawNotes(now) {
     const nx = x_of(x0 + G.note_inset, depth), top = y - h / 2;
     const dim = 1 - (1 - Math.min(s, 1)) * 0.4;
     const c = [col[0] * dim, col[1] * dim, col[2] * dim];
-    // A soft halo, then the face, then a white-hot core.
-    ctx.globalCompositeOperation = 'lighter';
-    rrect(nx - 11 * s, top - 11 * s, w + 22 * s, h + 22 * s, 14 * s);
-    ctx.fillStyle = rgb(col, 0.16 * dim); ctx.fill();
-    ctx.globalCompositeOperation = 'source-over';
-    rrect(nx, top, w, h, 8 * s);
-    ctx.fillStyle = vgrad(top, top + h, rgb(mix(c, [255, 255, 255], 0.5)), rgb(c)); ctx.fill();
-    rrect(nx + w * 0.04, top + h * 0.40, w * 0.92, h * 0.18, 4 * s);
-    ctx.fillStyle = rgb(TEXT, 0.92 * dim); ctx.fill();
+    const r = 11 * s;
+    // A soft shadow under it, then the glow of its colour. The canvas blurs
+    // them; the program draws a baked halo.
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = 12 * s; ctx.shadowOffsetY = 7 * s;
+    rrect(nx, top, w, h, r); ctx.fillStyle = rgb(c); ctx.fill();
+    ctx.restore();
+    if (!dead) {
+      ctx.save();
+      ctx.shadowColor = rgb(col, 0.9 * dim); ctx.shadowBlur = 22 * s;
+      rrect(nx, top, w, h, r); ctx.fillStyle = rgb(c); ctx.fill();
+      ctx.restore();
+    }
+    // The body: lit at the top, the lane's colour in the middle, shaded at the foot.
+    const body = ctx.createLinearGradient(0, top, 0, top + h);
+    body.addColorStop(0, rgb(mix(c, TEXT, 0.5))); body.addColorStop(0.45, rgb(c)); body.addColorStop(1, rgb(mix(c, GLASS, 0.38)));
+    rrect(nx, top, w, h, r);
+    ctx.fillStyle = body; ctx.fill();
+    // A glass rim, and a line of gloss under the top edge.
+    ctx.lineWidth = Math.max(1, 2.2 * s);
+    ctx.strokeStyle = vgrad(top, top + h, rgb(TEXT, 0.75), rgb(TEXT, 0.3)); ctx.stroke();
+    ctx.fillStyle = rgb(TEXT, 0.7);
+    ctx.fillRect(nx + w * 0.10, top + h * 0.15, w * 0.80, Math.max(1, h * 0.045));
+    // The light tube through the middle, with a glow around it.
+    ctx.save();
+    ctx.shadowColor = rgb(TEXT, 0.9); ctx.shadowBlur = 8 * s;
+    rrect(nx + w * 0.10, top + h * 0.35, w * 0.80, h * 0.30, h * 0.15);
+    ctx.fillStyle = rgb(mix(c, TEXT, 0.9)); ctx.fill();
+    ctx.restore();
     if (n.hold) { ctx.fillStyle = rgb(TEXT, dim); ctx.fillRect(nx, top, w, Math.max(1.5, h * 0.14)); }
   }
 }
 
-function drawReceptors(down) {
+// The keys a note lands on. A key that is down, or was struck a moment ago,
+// fills with light.
+function drawReceptors(down, laneAge, laneGrade) {
   const rh = G.note_height * 2;
   for (let i = 0; i < 4; i++) {
-    const x0 = lane_x(i) + G.note_inset, w = G.lane_width - 2 * G.note_inset;
-    rrect(x0, G.judge_y - rh / 2, w, rh, 9);
-    ctx.fillStyle = rgb(LANE[i], down[i] ? 0.30 : 0.10); ctx.fill();
-    ctx.lineWidth = 3; ctx.strokeStyle = rgb(LANE[i], down[i] ? 1 : 0.85); ctx.stroke();
+    const x0 = lane_x(i) + G.note_inset, w = G.lane_width - 2 * G.note_inset, y = G.judge_y - rh / 2;
+    const struck = laneAge[i] >= 0 && laneAge[i] < 0.18 && laneGrade[i] !== 'miss';
+    const glow = struck ? 1 - laneAge[i] / 0.18 : 0;
+    const lit = Math.max(down[i] ? 0.5 : 0, glow);
+    if (lit > 0) {
+      rrect(x0, y, w, rh, 11);
+      ctx.fillStyle = vgrad(y, y + rh, rgb(LANE[i], lit * 0.2), rgb(LANE[i], lit)); ctx.fill();
+    }
+    rrect(x0, y, w, rh, 11);
+    ctx.fillStyle = rgb(LANE[i], 0.10); ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = vgrad(y, y + rh, rgb(mix(LANE[i], TEXT, 0.3), down[i] || struck ? 1 : 0.85), rgb(LANE[i], down[i] || struck ? 1 : 0.6));
+    ctx.stroke();
   }
   ctx.globalCompositeOperation = 'lighter';
   const g = ctx.createLinearGradient(FIELD_X, 0, FIELD_X + FIELD_W, 0);
@@ -546,29 +577,52 @@ function drawReceptors(down) {
   ctx.globalCompositeOperation = 'source-over';
 }
 
-// What a hit leaves behind: two frames of white, a ring that opens, sparks.
-function drawEffects(hits) {
+// What a hit leaves behind: the note swells and fades, a burst of light on
+// the key, two rings that open around it, and sparks.
+function drawEffects(hits, laneAge, laneGrade) {
+  const rh = G.note_height * 2, keyW = G.lane_width - 2 * G.note_inset;
   ctx.globalCompositeOperation = 'lighter';
   for (const h of hits) {
     if (h.grade === 'miss') continue;
-    const a = h.age, lx = lane_x(h.lane);
-    const x0 = lx + G.note_inset, w = G.lane_width - 2 * G.note_inset, rh = G.note_height * 2;
-    if (a < 0.033) { ctx.fillStyle = rgb(TEXT, 0.85); ctx.fillRect(lx, G.judge_y - 21, G.lane_width, 42); }
-    if (a < 0.22) {
-      const k = a / 0.22, grow = 1 + 0.7 * k, gw = w * grow, gh = rh * (1 + 0.9 * k);
-      rrect(x0 + (w - gw) / 2, G.judge_y - gh / 2, gw, gh, 10 * grow);
-      ctx.lineWidth = 4 * (1 - k) + 1; ctx.strokeStyle = rgb(LANE[h.lane], 0.9 * (1 - k)); ctx.stroke();
+    const a = h.age, lx = lane_x(h.lane), cx = lx + G.lane_width / 2;
+    if (a < 0.12) {
+      const k = a / 0.12, w = keyW * (1 + 0.45 * k), hh = G.note_height * (1 + 0.9 * k);
+      rrect(cx - w / 2, G.judge_y - hh / 2, w, hh, 11);
+      ctx.fillStyle = rgb(mix(LANE[h.lane], TEXT, 0.5), 0.9 * (1 - k) * (1 - k)); ctx.fill();
     }
-    if (a < 0.32) {
-      const k = a / 0.32, cx = lx + G.lane_width / 2, cy = G.judge_y;
-      for (let j = 0; j < 10; j++) {
-        const r1 = hash(h.index * 31 + j), r2 = hash(h.index * 57 + j + 11);
-        const ang = -Math.PI * (0.08 + 0.84 * r1), v = 260 + 520 * r2;
-        const px = cx + Math.cos(ang) * v * a, py = cy + Math.sin(ang) * v * a + 900 * a * a;
-        const size = (5 + 5 * r2) * (1 - k);
-        ctx.fillStyle = rgb(j % 3 ? LANE[h.lane] : TEXT, 1 - k);
-        ctx.fillRect(px - size / 2, py - size / 2, size, size);
-      }
+  }
+  for (let i = 0; i < 4; i++) {
+    const age = laneAge[i];
+    if (age < 0 || laneGrade[i] === 'miss') continue;
+    const cx = lane_x(i) + G.lane_width / 2;
+    if (age < 0.13) {
+      // The burst: white at the first instant, the lane's colour as it fades.
+      const k = age / 0.13, w = G.lane_width * (1.3 + 0.5 * k), hh = G.note_height * (2.6 + 1.2 * k);
+      const g = ctx.createRadialGradient(cx, G.judge_y, 0, cx, G.judge_y, w / 2);
+      const col = mix(TEXT, LANE[i], k), alpha = 0.9 * (1 - k) * (1 - k);
+      g.addColorStop(0, rgb(col, alpha)); g.addColorStop(1, rgb(col, 0));
+      ctx.save(); ctx.translate(0, G.judge_y); ctx.scale(1, hh / w); ctx.translate(0, -G.judge_y);
+      ctx.fillStyle = g; ctx.fillRect(cx - w / 2, G.judge_y - w / 2, w, w);
+      ctx.restore();
+    }
+    for (const [span, grow, peak] of [[0.22, 0.8, 0.95], [0.34, 1.3, 0.5]]) {
+      if (age >= span) continue;
+      const k = age / span, gw = keyW * (1 + grow * k), gh = rh * (1 + (grow + 0.2) * k);
+      rrect(cx - gw / 2, G.judge_y - gh / 2, gw, gh, 11 * (1 + grow * k));
+      ctx.lineWidth = 4 * (1 - k) + 1; ctx.strokeStyle = rgb(LANE[i], peak * (1 - k) * (1 - k)); ctx.stroke();
+    }
+  }
+  for (const h of hits) {
+    if (h.grade === 'miss' || h.age >= 0.38) continue;
+    const a = h.age, k = a / 0.38, cx = lane_x(h.lane) + G.lane_width / 2, cy = G.judge_y;
+    for (let j = 0; j < 14; j++) {
+      const r1 = hash(h.index * 31 + j), r2 = hash(h.index * 57 + j + 11);
+      const ang = -Math.PI * (0.06 + 0.88 * r1), v = 300 + 620 * r2;
+      const at = (t) => [cx + Math.cos(ang) * v * t, cy + Math.sin(ang) * v * t + 900 * t * t];
+      const [tx, ty] = at(Math.max(a - 0.035, 0)), [px, py] = at(a);
+      ctx.strokeStyle = rgb(j % 3 ? LANE[h.lane] : TEXT, 0.9 * Math.pow(1 - k, 1.5));
+      ctx.lineWidth = 1.5 + 2.5 * (1 - k); ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(px, py); ctx.stroke();
     }
   }
   ctx.globalCompositeOperation = 'source-over';
@@ -666,12 +720,13 @@ function draw(now) {
 
   const sc = scoreAt(now);
   const laneAge = [-1, -1, -1, -1];
+  const laneGrade = ['miss', 'miss', 'miss', 'miss'];
   const hits = [];
   for (const n of notes) {
     if (n.at > now) break;
     const age = (now - n.at) / 1e6;
-    if (age < laneAge[n.lane] || laneAge[n.lane] < 0) laneAge[n.lane] = age;
-    if (age < 0.35) hits.push({ lane: n.lane, age, grade: n.grade, index: n.index });
+    if (age < laneAge[n.lane] || laneAge[n.lane] < 0) { laneAge[n.lane] = age; laneGrade[n.lane] = n.grade; }
+    if (age < 0.40) hits.push({ lane: n.lane, age, grade: n.grade, index: n.index });
   }
   // A key is down while a note is being hit or a hold is held.
   const down = [0, 1, 2, 3].map((i) => hits.some((h) => h.lane === i && h.age < 0.09) ||
@@ -680,8 +735,8 @@ function draw(now) {
   drawRoad(now);
   drawBeams(down, laneAge);
   drawNotes(now);
-  drawReceptors(down);
-  drawEffects(hits);
+  drawReceptors(down, laneAge, laneGrade);
+  drawEffects(hits, laneAge, laneGrade);
   drawHud(now, sc);
   if (QUALITY >= 2) { ctx.fillStyle = ctx.createPattern(scan, 'repeat'); ctx.fillRect(0, 0, W, H); }
 }
