@@ -62,59 +62,58 @@ struct Theme {
         {0xff, 0x5c, 0xd0, 255},  // magenta
     }};
 
-    // The playfield's own palette: a vaporwave dusk. The menu keeps the
-    // terminal's colours; the game screen is its own world, and nothing
-    // outside `game/` reads these.
+    // The playfield's own palette. It is the terminal's colours (deep navy,
+    // cool white, amber and mint, the four lanes) with a vaporwave dusk
+    // painted in them: the sun goes from amber to magenta behind a road of
+    // the screen's own navy. The menu reads `term`; nothing outside `game/`
+    // reads these.
     struct Vapor {
       // The sky, from the top of the picture down to the far end of the road.
-      SDL_Color sky_top = {0x0b, 0x02, 0x21, 255};
-      SDL_Color sky_mid = {0x1d, 0x07, 0x42, 255};
-      SDL_Color sky_low = {0x43, 0x10, 0x5f, 255};
-      SDL_Color sky_horizon = {0x7a, 0x1f, 0x78, 255};
+      // The road reaches the top of the picture, so there is none to see
+      // unless the road is made shorter.
+      SDL_Color sky_top = {0x1a, 0x10, 0x33, 255};      // the terminal's deep violet
+      SDL_Color sky_mid = {0x12, 0x0d, 0x26, 255};
+      SDL_Color sky_low = {0x0b, 0x0b, 0x1c, 255};
+      SDL_Color sky_horizon = {0x07, 0x0a, 0x15, 255};  // the screen's own colour
       // The floor, from the far end of the road to the bottom of the picture.
-      SDL_Color floor_far = {0x1a, 0x05, 0x36, 255};
-      SDL_Color floor_near = {0x07, 0x01, 0x14, 255};
-      // The sun: from its top to its bottom, and the glow around it.
-      SDL_Color sun_top = {0xff, 0xf3, 0xa0, 255};
-      SDL_Color sun_mid = {0xff, 0x8a, 0x7a, 255};
-      SDL_Color sun_low = {0xff, 0x4f, 0xa3, 255};
-      SDL_Color halo = {0xff, 0x6a, 0xd5, 255};
+      SDL_Color floor_far = {0x07, 0x0a, 0x15, 255};
+      SDL_Color floor_near = {0x04, 0x06, 0x0e, 255};
+      // The sun: from its top to its bottom, and the glow around it. It lies
+      // behind the road, which dims it.
+      SDL_Color sun_top = {0xff, 0xc0, 0x70, 255};      // amber
+      SDL_Color sun_mid = {0xff, 0x7a, 0x90, 255};      // rose
+      SDL_Color sun_low = {0xff, 0x5c, 0xd0, 255};      // magenta
+      SDL_Color halo = {0x6a, 0x4c, 0xc8, 255};         // violet
       // The grid on the floor: the lines across it, and the lines along it.
-      SDL_Color grid_across = {0xff, 0x6a, 0xd5, 255};
-      SDL_Color grid_along = {0xb9, 0x67, 0xff, 255};
+      SDL_Color grid_across = {0x57, 0x6a, 0x8c, 255};
+      SDL_Color grid_along = {0x3a, 0x46, 0x6e, 255};
       // The road: the glass it is made of, and its two rails.
-      SDL_Color glass = {0x0d, 0x03, 0x22, 255};
-      SDL_Color rail_left = {0x01, 0xcd, 0xfe, 255};
-      SDL_Color rail_right = {0xff, 0x6a, 0xd5, 255};
-      // The lanes, left to right: cyan, violet, pink, yellow.
+      SDL_Color glass = {0x0c, 0x10, 0x20, 255};
+      SDL_Color rail_left = {0x46, 0xe8, 0xc0, 255};    // mint
+      SDL_Color rail_right = {0xff, 0xb4, 0x54, 255};   // amber
+      // The lanes, left to right: the terminal's four.
       std::array<SDL_Color, kGameLanes> lane = {{
-          {0x01, 0xcd, 0xfe, 255},
-          {0xb9, 0x67, 0xff, 255},
-          {0xff, 0x6a, 0xd5, 255},
-          {0xff, 0xe4, 0x5c, 255},
+          {0x46, 0xe8, 0xc0, 255},  // mint
+          {0x5c, 0xa8, 0xff, 255},  // blue
+          {0xff, 0xb4, 0x54, 255},  // amber
+          {0xff, 0x5c, 0xd0, 255},  // magenta
       }};
-      // The judgements: ice, mint, yellow, and a red that is the only warm one.
-      SDL_Color grade_perfect = {0xe9, 0xfb, 0xff, 255};
-      SDL_Color grade_great = {0x05, 0xff, 0xa1, 255};
-      SDL_Color grade_good = {0xff, 0xe4, 0x5c, 255};
-      SDL_Color grade_miss = {0xff, 0x38, 0x64, 255};
+      // The judgements, by brightness: the brightest is the best, and MISS is
+      // the only one with a colour.
+      SDL_Color grade_perfect = {0xff, 0xff, 0xff, 255};
+      SDL_Color grade_great = {0xb0, 0xaa, 0xc8, 255};
+      SDL_Color grade_good = {0x85, 0x7c, 0xa6, 255};
+      SDL_Color grade_miss = {0xe8, 0x44, 0x3a, 255};
       // The words and the numbers: what is read, what is second rank, and the
       // grey of a note that was missed.
-      SDL_Color text = {0xe9, 0xfb, 0xff, 255};
-      SDL_Color dim = {0xc9, 0xa7, 0xff, 255};
-      SDL_Color dead = {0x6e, 0x78, 0x96, 255};
-      // The ink of the visualizer: one colour per stream. Most are the palette
-      // itself; the yellow is there so that not every stream is the same.
-      std::array<SDL_Color, 9> ink = {{
-          {0x01, 0xcd, 0xfe, 255},  // cyan
-          {0xff, 0x6a, 0xd5, 255},  // pink
-          {0xb9, 0x67, 0xff, 255},  // violet
-          {0xff, 0x6a, 0xd5, 255},  // pink
-          {0x01, 0xcd, 0xfe, 255},  // cyan
-          {0xb9, 0x67, 0xff, 255},  // violet
-          {0xff, 0xe4, 0x5c, 255},  // yellow
-          {0xff, 0x6a, 0xd5, 255},  // pink
-          {0xb9, 0x67, 0xff, 255},  // violet
+      SDL_Color text = {0xd8, 0xe4, 0xf2, 255};
+      SDL_Color dim = {0x94, 0xa7, 0xc4, 255};
+      SDL_Color dead = {0x57, 0x6a, 0x8c, 255};
+      // The ink of the visualizer, from the bass to the treble.
+      std::array<SDL_Color, 3> ink = {{
+          {0xff, 0xb4, 0x54, 255},  // amber
+          {0x46, 0xe8, 0xc0, 255},  // mint
+          {0x5c, 0xa8, 0xff, 255},  // blue
       }};
     } vapor;
   } color;
@@ -129,19 +128,22 @@ struct Theme {
       // input code maps a touch with the same numbers.
       float lane_width = 176.0f;
       float lane_gap = 88.0f;
-      // Where the lanes start: the far end of the road, and the horizon of
-      // the picture behind it.
-      float field_top = 168.0f;
+      // Where the lanes start: the far end of the road. It is at the top of
+      // the picture, so that the road fills the screen from top to bottom.
+      float field_top = 0.0f;
       // The judgement line: a note is on time when its middle is here. Below it
       // is the hit zone, down to the bottom of the picture.
       float judge_y = 624.0f;
       // How wide the road is at its far end, as a share of its width at the
       // judgement line.
       float far_scale = 0.5f;
-      // The sun that sits on the far end of the road: how far its middle is
-      // above that end, and its radius.
-      float sun_lift = 18.0f;
-      float sun_radius = 130.0f;
+      // The sun behind the far end of the road: how far its middle is below
+      // the top of the picture, and its radius.
+      float sun_y = 150.0f;
+      float sun_radius = 200.0f;
+      // How far down the picture the rays of the visualizer start, beside
+      // the road.
+      float rays_y = 200.0f;
       // How often a line crosses the floor, in seconds of song time.
       float floor_line_seconds = 0.5f;
       // How far a note comes in one second at scroll speed 1, in pixels. Only

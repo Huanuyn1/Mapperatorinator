@@ -310,9 +310,9 @@ void View::ensure_skin(Paint& paint, const Theme::Color::Vapor& v, const Theme::
     }
   }
 
-  // The sun: a disc that goes from pale yellow to pink, with stripes cut out
-  // of its lower part, thicker the lower they are. What is below the horizon
-  // is not drawn.
+  // The sun: a disc that goes from pale amber to magenta, with stripes cut
+  // out of its lower part, thicker the lower they are. It lies behind the
+  // road, which dims it.
   {
     const int size = std::max(2, static_cast<int>(g.sun_radius * 2.0f));
     const float radius = static_cast<float>(size) / 2.0f;
@@ -325,10 +325,9 @@ void View::ensure_skin(Paint& paint, const Theme::Color::Vapor& v, const Theme::
         stripes.emplace_back(y, y + gap);
         y += gap + 20.0f - 1.6f * k;
       }
-      const float horizon = radius + g.sun_lift;
       for (int y = 0; y < size; ++y) {
         const float py = static_cast<float>(y) + 0.5f;
-        bool cut = py > horizon;
+        bool cut = false;
         for (const auto& stripe : stripes) {
           if (py >= stripe.first && py < stripe.second) cut = true;
         }
@@ -460,34 +459,58 @@ void View::draw(Frame& frame) {
   spectrum_.update(state.music, state.music_frames, state.sample_rate, state.song_now, dt);
 
   const float sun_x = width / 2.0f;
-  const float sun_y = g.field_top - g.sun_lift;
+  const float sun_y = g.sun_y;
+
+  // The road, worked out before the picture behind it: the rays of the
+  // visualizer start at its edges.
+  const int lanes = std::max(chart.lanes, 1);
+  // The layout the input code maps a touch with: flat columns, full size at
+  // the judgement line and below it.
+  const platform::Playfield field = make_playfield(g, frame.width, lanes);
+  // How fast the notes come, in road units per second. The speed only moves
+  // the picture; the judgement uses time, not position.
+  const float speed = g.pixels_per_second * std::max(settings_.scroll_speed, 0.05f);
+  const float ahead = static_cast<float>(g.draw_ahead) / 1'000'000.0f * speed;
+  // Above the line the road narrows towards the sun.
+  const game::Road road = game::Road::make(width, g.field_top, g.judge_y, g.far_scale, ahead);
+  const float far_y = road.y_of(ahead);
+  // How far from the middle the road's edge is where the rays start.
+  const float edge_near = field.field_x() + field.field_width();
+  const float edge_far = road.x_of(edge_near, ahead);
+  const float edge = edge_far + (edge_near - edge_far) * (g.rays_y - g.field_top) / (g.judge_y - g.field_top);
+  const float spread = edge - width / 2.0f + 12.0f;
 
   // --- the world behind the road ---------------------------------------------
-  // A dusk sky that ends at the far end of the road, and a floor below it.
+  // The road reaches the top of the picture, so there is usually no sky to
+  // see: the floor is the whole background. A shorter road gets a dusk sky
+  // above it.
   {
     auto& sky = batch_a_;
     sky.clear();
     const float h = g.field_top;
-    Paint::append_quad(sky, {0.0f, 0.0f}, {width, 0.0f}, {width, h * 0.45f}, {0.0f, h * 0.45f},
-                       v.sky_top, v.sky_mid);
-    Paint::append_quad(sky, {0.0f, h * 0.45f}, {width, h * 0.45f}, {width, h * 0.8f}, {0.0f, h * 0.8f},
-                       v.sky_mid, v.sky_low);
-    Paint::append_quad(sky, {0.0f, h * 0.8f}, {width, h * 0.8f}, {width, h}, {0.0f, h}, v.sky_low,
-                       v.sky_horizon);
+    if (h > 0.0f) {
+      Paint::append_quad(sky, {0.0f, 0.0f}, {width, 0.0f}, {width, h * 0.45f}, {0.0f, h * 0.45f},
+                         v.sky_top, v.sky_mid);
+      Paint::append_quad(sky, {0.0f, h * 0.45f}, {width, h * 0.45f}, {width, h * 0.8f}, {0.0f, h * 0.8f},
+                         v.sky_mid, v.sky_low);
+      Paint::append_quad(sky, {0.0f, h * 0.8f}, {width, h * 0.8f}, {width, h}, {0.0f, h}, v.sky_low,
+                         v.sky_horizon);
+    }
     Paint::append_quad(sky, {0.0f, h}, {width, h}, {width, height}, {0.0f, height}, v.floor_far,
                        v.floor_near);
     flush(paint, sky);
   }
   // What the music looks like, as light over the sky.
-  visualizer_.draw(paint, v, spectrum_, static_cast<float>(state.song_now) / 1.0e6f,
-                   state.music != nullptr && song_moved ? dt : 0.0f, state.music != nullptr ? 1.0f : 0.0f,
-                   level_, sun_x, sun_y, frame.width, frame.height);
-  // The sun, with a halo that breathes with the bass.
+  visualizer_.draw(paint, v, spectrum_, state.music != nullptr && song_moved ? dt : 0.0f,
+                   state.music != nullptr ? 1.0f : 0.0f, level_, sun_x, sun_y, spread, frame.width,
+                   frame.height);
+  // The sun, behind the far end of the road, with a halo that breathes with
+  // the bass.
   {
     auto& halo = batch_a_;
     halo.clear();
-    Paint::append_glow(halo, {sun_x, sun_y}, g.sun_radius * 2.1f,
-                       with_alpha(v.halo, 0.30f + 0.16f * spectrum_.bass()));
+    Paint::append_glow(halo, {sun_x, sun_y}, g.sun_radius * 1.8f,
+                       with_alpha(v.halo, 0.16f + 0.22f * spectrum_.bass()));
     paint.set_blend(Paint::Blend::Add);
     flush(paint, halo);
     paint.set_blend(Paint::Blend::Alpha);
@@ -529,17 +552,7 @@ void View::draw(Frame& frame) {
   }
 
   // --- the road ---------------------------------------------------------------
-  const int lanes = std::max(chart.lanes, 1);
-  // The layout the input code maps a touch with: flat columns, full size at
-  // the judgement line and below it.
-  const platform::Playfield field = make_playfield(g, frame.width, lanes);
-  // How fast the notes come, in road units per second. The speed only moves
-  // the picture; the judgement uses time, not position.
-  const float speed = g.pixels_per_second * std::max(settings_.scroll_speed, 0.05f);
-  const float ahead = static_cast<float>(g.draw_ahead) / 1'000'000.0f * speed;
   const float half = g.note_height / 2.0f;
-  // Above the line the road narrows towards the sun.
-  const game::Road road = game::Road::make(width, g.field_top, g.judge_y, g.far_scale, ahead);
   const auto depth_of = [&](SongTime time) {
     return static_cast<float>(time - state.song_now) / 1'000'000.0f * speed;
   };
@@ -548,7 +561,6 @@ void View::draw(Frame& frame) {
     return v.lane[static_cast<std::size_t>(lane) % v.lane.size()];
   };
   const SongTime newest_age = hits.newest_hit >= 0 ? state.song_now - hits.newest_hit : -1;
-  const float far_y = road.y_of(ahead);
 
   // Glass: nearly clear at the far end, dark where the notes are read. It
   // covers the whole field, the gap between the two hands included. Then the
@@ -863,7 +875,7 @@ void View::draw(Frame& frame) {
       settings_.language == "chinese" ? view_text::kChinese : view_text::kEnglish;
   char text[200];
 
-  // The song's progress along the top edge, cyan to pink.
+  // The song's progress along the top edge, amber to mint.
   {
     auto& bar = batch_a_;
     bar.clear();
@@ -875,9 +887,9 @@ void View::draw(Frame& frame) {
     ui::rect(bar, 0.0f, 0.0f, width, 3.0f, with_alpha(v.dim, 0.14f));
     if (progress > 0.0f) {
       const float x = width * progress;
-      bar.insert(bar.end(), {vertex(0.0f, 0.0f, v.rail_left), vertex(x, 0.0f, v.rail_right),
-                             vertex(x, 3.0f, v.rail_right), vertex(0.0f, 0.0f, v.rail_left),
-                             vertex(x, 3.0f, v.rail_right), vertex(0.0f, 3.0f, v.rail_left)});
+      bar.insert(bar.end(), {vertex(0.0f, 0.0f, v.rail_right), vertex(x, 0.0f, v.rail_left),
+                             vertex(x, 3.0f, v.rail_left), vertex(0.0f, 0.0f, v.rail_right),
+                             vertex(x, 3.0f, v.rail_left), vertex(0.0f, 3.0f, v.rail_right)});
     }
     flush(paint, bar);
   }

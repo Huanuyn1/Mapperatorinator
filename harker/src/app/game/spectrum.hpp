@@ -10,7 +10,7 @@
 namespace harker::app::game {
 
 // How much there is in the bass, the mids and the treble, how loud it is, and
-// a short piece of the waveform.
+// the level of each of 32 narrow bands.
 //
 // It is worked out from the decoded music at the song's current position, so
 // it needs neither the audio thread nor a microphone, and the same samples
@@ -18,8 +18,8 @@ namespace harker::app::game {
 // The envelopes (fast up, slow down) are the only thing kept between frames.
 class Spectrum {
  public:
-  // How many samples of the waveform are kept.
-  static constexpr std::size_t kWave = 256;
+  // How many narrow bands the spectrum is split into, from the bass up.
+  static constexpr std::size_t kBands = 32;
   // The window the spectrum is taken from. 2048 samples at 48 kHz is 43 ms:
   // long enough to tell the bass from the mids, short enough that a hit is
   // seen as it is heard.
@@ -40,9 +40,9 @@ class Spectrum {
   float mid() const { return mid_; }
   float treble() const { return treble_; }
   float rms() const { return rms_; }
-  // The waveform: `kWave` samples that end at the current position, about
-  // -1 to 1, taken every other sample.
-  const std::array<float, kWave>& wave() const { return wave_; }
+  // The level of each of the `kBands` narrow bands, 0 to 1, from the bass
+  // (index 0) to the treble: what the visualizer draws its rays with.
+  const std::array<float, kBands>& bands() const { return bands_; }
 
  private:
   // The fast Fourier transform of the window, in place.
@@ -54,7 +54,7 @@ class Spectrum {
   std::array<std::uint16_t, kWindow> reverse_{};  // bit-reversed positions
   std::array<float, kWindow> re_{};
   std::array<float, kWindow> im_{};
-  std::array<float, kWave> wave_{};
+  std::array<float, kBands> bands_{};
   float bass_ = 0.0f;
   float mid_ = 0.0f;
   float treble_ = 0.0f;

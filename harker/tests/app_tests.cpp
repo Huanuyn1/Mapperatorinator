@@ -497,6 +497,28 @@ void test_spectrum_finds_the_band_of_a_tone() {
   CHECK(treble[1] < 0.02f);
 }
 
+// The narrow bands put a tone in the one band that holds its pitch, and
+// leave the bands around it quiet: a ray is as long as its own band.
+void test_spectrum_bands_hold_one_tone_each() {
+  constexpr int kRate = 48000;
+  const std::vector<float> music = tone(1000.0f);
+  game::Spectrum spectrum;
+  spectrum.update(music.data(), music.size(), kRate, 500'000, 1.0f / 60.0f);
+  const auto& bands = spectrum.bands();
+  std::size_t loudest = 0;
+  for (std::size_t b = 1; b < bands.size(); ++b) {
+    if (bands[b] > bands[loudest]) loudest = b;
+  }
+  // 1000 Hz is the 19th band of 32, counted from 40 Hz.
+  CHECK(loudest >= 17 && loudest <= 20);
+  CHECK(bands[loudest] > 0.5f);
+  CHECK(bands[0] < 0.02f);
+  CHECK(bands[bands.size() - 1] < 0.02f);
+  // With nothing to read, every band comes down.
+  for (int i = 0; i < 20; ++i) spectrum.update(nullptr, 0, kRate, 0, 0.25f);
+  for (const float level : spectrum.bands()) CHECK(level < 0.01f);
+}
+
 // A level rises at once and falls slowly. When there is nothing to read the
 // envelopes come down, a second and a half later they are gone, and the same
 // samples give the same numbers.
@@ -520,24 +542,6 @@ void test_spectrum_falls_when_the_music_stops() {
   again.reset();
   CHECK_EQ(again.bass(), 0.0f);
   CHECK_EQ(again.rms(), 0.0f);
-}
-
-// The waveform is the music itself: the samples that end at the song's
-// position, every other one. Before the song starts there is none.
-void test_spectrum_wave_is_the_music() {
-  constexpr int kRate = 48000;
-  std::vector<float> music(kRate);
-  for (std::size_t i = 0; i < music.size(); ++i) {
-    music[i] = static_cast<float>(i) / 100000.0f - 0.2f;
-  }
-  game::Spectrum spectrum;
-  // Half a second in: sample 24000.
-  spectrum.update(music.data(), music.size(), kRate, 500'000, 1.0f / 60.0f);
-  const auto& wave = spectrum.wave();
-  CHECK(near(wave[game::Spectrum::kWave - 1], music[24000 - 2]));
-  CHECK(near(wave[0], music[24000 - 2 * static_cast<int>(game::Spectrum::kWave)]));
-  spectrum.update(music.data(), music.size(), kRate, 0, 1.0f / 60.0f);
-  CHECK_EQ(spectrum.wave()[0], 0.0f);
 }
 
 }  // namespace
@@ -568,8 +572,8 @@ int main() {
       {"measure_does_not_scale_chinese_twice", test_measure_does_not_scale_chinese_twice},
       {"measure_spacing_adds_one_gap_per_glyph", test_measure_spacing_adds_one_gap_per_glyph},
       {"spectrum_finds_the_band_of_a_tone", test_spectrum_finds_the_band_of_a_tone},
+      {"spectrum_bands_hold_one_tone_each", test_spectrum_bands_hold_one_tone_each},
       {"spectrum_falls_when_the_music_stops", test_spectrum_falls_when_the_music_stops},
-      {"spectrum_wave_is_the_music", test_spectrum_wave_is_the_music},
   };
   for (const Test& test : tests) {
     const int before = g_failures;

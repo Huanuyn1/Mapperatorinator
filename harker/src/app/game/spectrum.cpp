@@ -18,6 +18,15 @@ constexpr float kBassHigh = 160.0f;
 constexpr float kMidHigh = 2000.0f;
 constexpr float kTrebleHigh = 12000.0f;
 
+// The narrow bands run from the bottom of the bass to the top of the treble,
+// each one a fixed share higher than the one before: 40 Hz, then 51, 66, ...
+constexpr float kBandLow = kBassLow;
+constexpr float kBandRatio = kTrebleHigh / kBassLow;
+// How long a narrow band takes to fall to a third of itself; the bass rings
+// a little longer than the treble.
+constexpr float kBandFall = 0.16f;
+constexpr float kBandFallSpread = 0.08f;
+
 // How long a level takes to fall to a third of itself once the music is
 // quiet: the bass rings longest, the treble is gone first.
 constexpr float kBassFall = 0.22f;
@@ -62,7 +71,7 @@ void Spectrum::reset() {
   mid_ = 0.0f;
   treble_ = 0.0f;
   rms_ = 0.0f;
-  wave_.fill(0.0f);
+  bands_.fill(0.0f);
 }
 
 void Spectrum::transform(float* re, float* im) const {
@@ -104,7 +113,10 @@ void Spectrum::update(const float* samples, std::size_t frames, int sample_rate,
     mid_ = follow(mid_, 0.0f, dt, kMidFall);
     treble_ = follow(treble_, 0.0f, dt, kTrebleFall);
     rms_ = follow(rms_, 0.0f, dt, kRmsFall);
-    wave_.fill(0.0f);
+    for (std::size_t b = 0; b < kBands; ++b) {
+      const float share = static_cast<float>(b) / static_cast<float>(kBands - 1);
+      bands_[b] = follow(bands_[b], 0.0f, dt, kBandFall - kBandFallSpread * share);
+    }
     return;
   }
 
@@ -142,7 +154,14 @@ void Spectrum::update(const float* samples, std::size_t frames, int sample_rate,
   mid_ = follow(mid_, mid, dt, kMidFall);
   treble_ = follow(treble_, treble, dt, kTrebleFall);
   rms_ = follow(rms_, rms, dt, kRmsFall);
-  for (std::size_t i = 0; i < kWave; ++i) wave_[i] = at(2 * (kWave - i));
+  // The same spectrum in narrow bands, for the rays of the visualizer.
+  for (std::size_t b = 0; b < kBands; ++b) {
+    const float share = static_cast<float>(b) / static_cast<float>(kBands - 1);
+    const float low = kBandLow * std::pow(kBandRatio, static_cast<float>(b) / static_cast<float>(kBands));
+    const float high =
+        kBandLow * std::pow(kBandRatio, static_cast<float>(b + 1) / static_cast<float>(kBands));
+    bands_[b] = follow(bands_[b], band(low, high), dt, kBandFall - kBandFallSpread * share);
+  }
 }
 
 }  // namespace harker::app::game

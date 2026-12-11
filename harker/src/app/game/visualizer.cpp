@@ -8,15 +8,16 @@ namespace {
 
 constexpr float kPi = 3.14159265358979323846f;
 
-// How much of the picture is left after a sixtieth of a second.
-constexpr float kDecay = 0.978f;
+// How much of the picture is left after a sixtieth of a second. Short, so
+// that the picture is the music now and not a smear of the last second.
+constexpr float kDecay = 0.9312f;  // kGrainDark to the power of kGrainShare
 
-// The grain: about one pixel in ten is darkened to this share of itself.
-// Drawn sixty times a second, that is the decay: the picture keeps
-// `kGrainDark` to the power of `kGrainShare` of itself. (The grain can only
-// darken, so it, and not the warp, is what makes the picture fade.)
-constexpr float kGrainDark = 0.80f;
-constexpr float kGrainShare = 0.10f;
+// The grain: one pixel in five is darkened to this share of itself. Drawn
+// sixty times a second, that is the decay: the picture keeps `kGrainDark` to
+// the power of `kGrainShare` of itself. (The grain can only darken, so it,
+// and not the warp, is what makes the picture fade.)
+constexpr float kGrainDark = 0.70f;
+constexpr float kGrainShare = 0.20f;
 constexpr float kGrainInterval = 1.0f / 60.0f;
 
 // The warp, per frame at 60 fps. The zoom is how much further out the last
@@ -26,6 +27,20 @@ constexpr float kGrainInterval = 1.0f / 60.0f;
 constexpr float kZoom = 0.0070f;
 constexpr float kTurn = 0.0010f;
 constexpr float kTwist = 0.0035f;
+
+// The ink. Rays: one for each band of the spectrum on each side of the road.
+// They start at the road's edge a little below the sun and fan out from
+// there, the bass level with the picture and the treble pointing down the
+// road, each as long as its band is loud.
+constexpr float kRayDrop = 50.0f;                  // how far below the sun's middle they start
+constexpr float kRayFrom = 3.0f * kPi / 180.0f;    // the bass: nearly level with the picture
+constexpr float kRayTo = 65.0f * kPi / 180.0f;     // the treble: pointing down the road
+constexpr float kRayInner = 30.0f;                 // a little way out, so that the fan has no knot
+constexpr float kRayLength = 300.0f;               // how far the loudest band reaches
+constexpr float kRayWidth = 4.0f;
+// A band's level is raised to this power before it is drawn: the quiet bands
+// come up, so that the fan is never empty between two beats.
+constexpr float kLift = 0.6f;
 
 // What each level works at: the size of the buffer, and the grid the warp is
 // drawn through.
@@ -42,6 +57,14 @@ SDL_Color with_alpha(SDL_Color color, float alpha) {
   return color;
 }
 
+// A colour moved towards `other` by `amount`, 0 to 1.
+SDL_Color mix(SDL_Color color, SDL_Color other, float amount) {
+  const auto channel = [amount](Uint8 from, Uint8 to) {
+    return static_cast<Uint8>(from + (static_cast<float>(to) - from) * amount);
+  };
+  return SDL_Color{channel(color.r, other.r), channel(color.g, other.g), channel(color.b, other.b), 255};
+}
+
 // A grain texture as large as the buffer: mostly white, with a dark pixel
 // here and there. Drawn through the warp it darkens the picture unevenly,
 // and because it is sampled where the last frame was sampled, the grain
@@ -54,7 +77,7 @@ SDL_Texture* make_grain(SDL_Renderer* renderer, int width, int height) {
   for (int y = 0; y < height; ++y) {
     for (int x = 0; x < width; ++x) {
       seed = seed * 1664525u + 1013904223u;
-      const Uint8 grey = (seed >> 24) % 256u < dark ? static_cast<Uint8>(kGrainDark * 255.0f) : 255;
+      const Uint8 grey = (seed >> 24) < dark ? static_cast<Uint8>(kGrainDark * 255.0f) : 255;
       SDL_WriteSurfacePixel(surface, x, y, grey, grey, grey, 255);
     }
   }
@@ -127,8 +150,9 @@ void Visualizer::ensure(Paint& paint, int level) {
   moved_.assign(across * down, SDL_FPoint{0.0f, 0.0f});
 }
 
-void Visualizer::draw(Paint& paint, const Theme::Color::Vapor& v, const Spectrum& spectrum, float time,
-                      float dt, float ink, int level, float sun_x, float sun_y, int width, int height) {
+void Visualizer::draw(Paint& paint, const Theme::Color::Vapor& v, const Spectrum& spectrum, float dt,
+                      float ink, int level, float sun_x, float sun_y, float spread, int width,
+                      int height) {
   if (level <= 0) return;
   ensure(paint, level);
   if (front_ == nullptr || back_ == nullptr || grain_ == nullptr) return;
@@ -187,48 +211,47 @@ void Visualizer::draw(Paint& paint, const Theme::Color::Vapor& v, const Spectrum
     grain_mesh_[i].tex_coord = moved_[node];
   }
 
-  // The ink. Soft blobs around the middle: each is drawn out into a stream,
-  // and the waveform moves them in and out, so the streams ripple.
+  // The ink is the music itself, drawn where the road does not cover it. A
+  // ray is as long as its band is loud, so it is drawn straight onto the
+  // canvas, where its brightness is its own; a faint copy goes into the
+  // buffer, where it leaves the trail.
   ink_.clear();
-  const float energy = 0.45f + 0.45f * spectrum.rms();
-  const float streams = static_cast<float>(v.ink.size());
-  for (std::size_t k = 0; k < v.ink.size(); ++k) {
-    const float fk = static_cast<float>(k);
-    const float wave = spectrum.wave()[(k * 36) % Spectrum::kWave];
-    const float angle = fk * (2.0f * kPi / streams) + time * 0.11f + 0.35f * std::sin(time * 0.23f + fk);
-    const float reach = 380.0f + 110.0f * std::sin(time * 0.17f + fk * 2.1f) + 80.0f * wave;
-    const float size = 48.0f + 34.0f * spectrum.bass() + 30.0f * std::fabs(wave);
-    const geometry::Vec2 centre{(sun_x + std::cos(angle) * reach * 1.45f) * sx,
-                                (sun_y + std::sin(angle) * reach) * sy};
-    Paint::append_glow(ink_, centre, size * sx,
-                       with_alpha(v.ink[k], (0.028f + 0.060f * energy) * frames * ink));
-  }
-  if (level >= 2) {
-    // Squiggly rings whose radius is the live waveform.
-    const struct {
-      float radius;
-      float swing;
-      SDL_Color color;
-      float thickness;
-    } rings[2] = {{250.0f, 95.0f, v.rail_left, 4.8f}, {170.0f, 65.0f, v.rail_right, 4.0f}};
-    constexpr int kSteps = 120;
-    for (int k = 0; k < 2; ++k) {
-      const SDL_Color color = with_alpha(rings[k].color, 0.06f * energy * frames * ink);
-      geometry::Vec2 previous{};
-      for (int i = 0; i <= kSteps; ++i) {
-        const float a = static_cast<float>(i) / static_cast<float>(kSteps) * 2.0f * kPi;
-        const float wave = spectrum.wave()[(i * 2 + k * 37) % static_cast<int>(Spectrum::kWave)] +
-                           0.5f * spectrum.wave()[(i * 5 + k * 91) % static_cast<int>(Spectrum::kWave)];
-        const float r = rings[k].radius + wave * rings[k].swing * (0.6f + spectrum.bass());
-        const geometry::Vec2 point{(sun_x + std::cos(a) * r * 1.3f) * sx,
-                                   (sun_y + std::sin(a) * r * 0.9f) * sy};
-        if (i > 0) Paint::append_line(ink_, previous, point, rings[k].thickness * sx, color);
-        previous = point;
-      }
+  rays_.clear();
+  const float amount = frames * ink;
+  const auto& bands = spectrum.bands();
+  const float origin_y = sun_y + kRayDrop;
+  for (int side = -1; side <= 1; side += 2) {
+    const float origin_x = sun_x + static_cast<float>(side) * spread;
+    for (std::size_t b = 0; b < Spectrum::kBands; ++b) {
+      const float level = std::pow(bands[b], kLift);
+      if (level < 0.03f) continue;
+      const float t = static_cast<float>(b) / static_cast<float>(Spectrum::kBands - 1);
+      const float angle = kRayFrom + (kRayTo - kRayFrom) * t;
+      const float dx = static_cast<float>(side) * std::cos(angle);
+      const float dy = std::sin(angle);
+      const float reach = kRayInner + kRayLength * level;
+      // Amber for the bass, mint for the middle, blue for the treble.
+      const SDL_Color color =
+          mix(mix(v.ink[0], v.ink[1], std::min(t * 2.0f, 1.0f)), v.ink[2], std::max(t * 2.0f - 1.0f, 0.0f));
+      // The ray fades in from the road's edge and is brightest at its tip.
+      const float bright = (0.14f + 0.60f * level) * ink;
+      const float trail = (0.010f + 0.030f * level) * amount;
+      const geometry::Vec2 across{-dy * kRayWidth * 0.5f, dx * kRayWidth * 0.5f};
+      const geometry::Vec2 from{origin_x + dx * kRayInner, origin_y + dy * kRayInner};
+      const geometry::Vec2 to{origin_x + dx * reach, origin_y + dy * reach};
+      Paint::append_quad(rays_, {from.x - across.x, from.y - across.y},
+                         {from.x + across.x, from.y + across.y}, {to.x + across.x, to.y + across.y},
+                         {to.x - across.x, to.y - across.y}, with_alpha(color, bright * 0.12f),
+                         with_alpha(color, bright));
+      Paint::append_quad(ink_, {(from.x - across.x) * sx, (from.y - across.y) * sy},
+                         {(from.x + across.x) * sx, (from.y + across.y) * sy},
+                         {(to.x + across.x) * sx, (to.y + across.y) * sy},
+                         {(to.x - across.x) * sx, (to.y - across.y) * sy}, with_alpha(color, trail * 0.2f),
+                         with_alpha(color, trail));
     }
   }
 
-  // The last frame through the warp, dimmed; the grain over it; the ink.
+  // The last frame through the warp; the grain over it; the ink.
   paint.set_texture_blend(front_, Paint::Blend::Alpha);
   paint.geometry(front_, mesh_.data(), static_cast<int>(mesh_.size()));
   if (grain_now) paint.geometry(grain_, grain_mesh_.data(), static_cast<int>(grain_mesh_.size()));
@@ -238,10 +261,13 @@ void Visualizer::draw(Paint& paint, const Theme::Color::Vapor& v, const Spectrum
   paint.set_target(nullptr);
   std::swap(front_, back_);
 
-  // Onto the canvas, as light.
+  // Onto the canvas, as light: the trail first, then the music as it is now.
   paint.set_texture_blend(front_, Paint::Blend::Add);
   paint.texture(front_, SDL_FRect{0.0f, 0.0f, w, h});
   paint.set_texture_blend(front_, Paint::Blend::Alpha);
+  paint.set_blend(Paint::Blend::Add);
+  paint.geometry(rays_.data(), static_cast<int>(rays_.size()));
+  paint.set_blend(Paint::Blend::Alpha);
 }
 
 }  // namespace harker::app::game
