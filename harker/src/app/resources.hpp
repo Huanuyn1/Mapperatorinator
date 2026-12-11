@@ -8,6 +8,11 @@
 
 namespace harker::app {
 
+// Where the assets live: the HARKER_ASSETS environment variable, then the
+// directory compiled into the program, then the one next to the executable.
+// An empty string means there are none.
+std::string asset_dir();
+
 // The fonts of the program, loaded once and kept.
 //
 // One owner for the assets: the menu, the windows over the game and the

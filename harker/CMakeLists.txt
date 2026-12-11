@@ -104,6 +104,7 @@ if(HARKER_BUILD_TESTS)
   add_executable(harker_app_tests
     tests/app_tests.cpp
     src/app/game/spectrum.cpp
+    src/app/key_sound.cpp
     src/app/note_states.cpp
   )
   target_link_libraries(harker_app_tests PRIVATE harker_core harker_options)
@@ -158,6 +159,7 @@ if(HARKER_BUILD_GAME)
     src/app/font.cpp
     src/app/game/spectrum.cpp
     src/app/game/visualizer.cpp
+    src/app/key_sound.cpp
     src/app/library.cpp
     src/app/menu/draw.cpp
     src/app/menu/layout.cpp
@@ -194,6 +196,15 @@ if(HARKER_BUILD_GAME)
   # --- tools ------------------------------------------------------------------
   add_executable(touch_probe tools/touch_probe.cpp src/app/audio_assets.cpp)
   target_link_libraries(touch_probe PRIVATE harker_platform harker_options)
+
+  # What the keys sound like, with and without the rules, as WAV files to
+  # listen to. Needs the game's SDL only to decode the two key sounds.
+  add_executable(key_sound_demo
+    tools/key_sound_demo.cpp
+    src/app/audio_assets.cpp
+    src/app/key_sound.cpp
+  )
+  target_link_libraries(key_sound_demo PRIVATE harker_platform harker_options)
 
   add_executable(clock_probe tools/clock_probe.cpp)
   target_link_libraries(clock_probe PRIVATE harker_platform harker_options)

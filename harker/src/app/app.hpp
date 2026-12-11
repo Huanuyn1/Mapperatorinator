@@ -18,6 +18,7 @@
 #include "app/menu/menu.hpp"
 #include "app/overlay/overlay.hpp"
 #include "app/game/view.hpp"
+#include "app/key_sound.hpp"
 #include "core/chart.hpp"
 #include "core/judge.hpp"
 #include "core/mixer.hpp"
@@ -28,6 +29,13 @@
 #include "platform/desktop/sdl_host.hpp"
 
 namespace harker::app {
+
+// What the song's audio callback mixes: the music from the Mixer, then the
+// keys on top of it.
+struct GameAudioContext {
+  Mixer* mixer = nullptr;
+  KeySound* keys = nullptr;
+};
 
 // The whole program: one window, one loop, and the screens it shows.
 //
@@ -87,6 +95,12 @@ class App {
     std::int64_t last_judgement_ns = 0;
     bool has_judgement = false;
     Replay recording;
+    // For the sound of the keys only: what the judge has decided about each
+    // note so far. 0 still to be judged, 1 a hold whose head was hit and
+    // whose tail is not judged yet, 2 over.
+    std::vector<std::uint8_t> note_sound;
+    // The holds in progress, as indices into the chart's notes.
+    std::vector<std::uint32_t> holds_in_progress;
     // How long inputs waited in the system queue before this process saw them.
     std::uint64_t input_events = 0;
     std::int64_t queue_sum_ns = 0;
@@ -131,6 +145,11 @@ class App {
   void handle_focus_gained();
   // A lane press or release, on its way to the judge.
   void press(int lane, bool down, SongTime at);
+  // Whether a press on `lane` at `at` lands on a note that is still to be
+  // judged, and whether a release carries a hold to its end. They only
+  // decide how the key sounds; the judge alone decides what was hit.
+  bool lands_on_note(int lane, SongTime at) const;
+  bool completes_hold(int lane, SongTime at) const;
 
   // Pauses the song: the audio stops and the picture freezes. The song
   // carries on from where it was when it comes back.
@@ -179,10 +198,10 @@ class App {
 
   // The chart, already mapped onto the game's four lanes.
   Chart chart_;
-  // The music and the hit sound, prepared before the song starts.
+  // The music and the two key sounds, prepared before the song starts.
   std::vector<float> music_;
-  std::vector<float> click_;
-  int click_id_ = 0;
+  std::vector<float> key_press_;
+  std::vector<float> key_hit_;
 
   // The menu's own sound.
   std::vector<float> chime_;
@@ -223,6 +242,10 @@ class App {
   // The song and the sound, alive while the game is on screen.
   std::unique_ptr<Song> song_;
   std::unique_ptr<Mixer> mixer_;
+  // The keys, panned per lane and mixed on top of the music.
+  std::unique_ptr<KeySound> keys_;
+  // The callback's context; the pointers are set before the stream starts.
+  GameAudioContext game_audio_;
   std::unique_ptr<platform::AudioOutput> audio_;
   // A scripted run replaces the live input.
   Replay script_;

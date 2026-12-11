@@ -6,11 +6,10 @@
 #include <filesystem>
 
 namespace harker::app {
-namespace {
 
 // Where the assets are: the environment first, then the directory compiled in,
 // then next to the executable.
-std::string find_asset_dir() {
+std::string asset_dir() {
   namespace fs = std::filesystem;
   if (const char* env = std::getenv("HARKER_ASSETS"); env != nullptr && *env != '\0') return env;
 #ifdef HARKER_ASSET_DIR
@@ -23,8 +22,6 @@ std::string find_asset_dir() {
   return {};
 }
 
-}  // namespace
-
 Resources::~Resources() {
   if (cjk_ != nullptr) SDL_DestroyTexture(cjk_);
   if (cjk_big_ != nullptr) SDL_DestroyTexture(cjk_big_);
@@ -35,7 +32,7 @@ Resources::~Resources() {
 
 void Resources::init(SDL_Renderer* renderer) {
   renderer_ = renderer;
-  dir_ = find_asset_dir();
+  dir_ = asset_dir();
   if (dir_.empty()) {
     std::fprintf(stderr, "resources: no assets found (set HARKER_ASSETS); using the built-in font\n");
     return;

@@ -54,6 +54,7 @@ src/app/       呈现层
 | --- | --- |
 | `README.md` | 怎么构建、怎么跑、几个设计决定 |
 | `docs/presentation-api.md` | 表现层的契约:数据从哪来、能改什么、不能改什么 |
+| `docs/key-sounds.md` | 按键音效的规则、素材和试听方法 |
 | `docs/portability.md` | 各层的可移植性:接一个平台要做什么 |
 | `docs/cross-platform-porting-review.md` | 跨平台评估的评审记录 |
 | `docs/prompts/*.md` | 各项工作的规格说明(菜单、3D 绑键、拟物化、暂停结算) |

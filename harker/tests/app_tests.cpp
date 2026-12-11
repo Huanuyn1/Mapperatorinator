@@ -4,6 +4,7 @@
 //
 // These are the parts that used to have no tests at all, and they are the
 // parts where a mistake shows up as "the game does not feel like I hit it".
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -15,6 +16,7 @@
 #include "app/font_metrics.hpp"
 #include "app/game/road.hpp"
 #include "app/game/spectrum.hpp"
+#include "app/key_sound.hpp"
 #include "app/geometry.hpp"
 #include "app/note_states.hpp"
 #include "core/chart.hpp"
@@ -544,6 +546,185 @@ void test_spectrum_falls_when_the_music_stops() {
   CHECK_EQ(again.rms(), 0.0f);
 }
 
+// --- the sound of the keys ---------------------------------------------------
+
+constexpr int kKeyRate = 48000;
+
+// `seconds` of a sine at `hz`, half as loud as it may be.
+std::vector<float> sine(float hz, float seconds) {
+  std::vector<float> out(static_cast<std::size_t>(seconds * kKeyRate));
+  for (std::size_t i = 0; i < out.size(); ++i) {
+    out[i] = 0.5f * std::sin(2.0f * 3.14159265f * hz * static_cast<float>(i) / kKeyRate);
+  }
+  return out;
+}
+
+// Something the keys do at a frame of the render.
+struct KeyAction {
+  int frame;
+  int lane;
+  bool down;
+  bool on_note;
+  bool completed;
+};
+
+// Plays `actions` over `frames` the way the game does: the game thread acts,
+// then the audio thread renders a block. Returns the energy that came out.
+float play_keys(KeySound& keys, const std::vector<KeyAction>& actions, int frames) {
+  constexpr int kBlock = 64;
+  std::vector<float> out(static_cast<std::size_t>(kBlock) * 2);
+  float energy = 0.0f;
+  std::size_t next = 0;
+  for (int frame = 0; frame < frames; frame += kBlock) {
+    while (next < actions.size() && actions[next].frame < frame + kBlock) {
+      const KeyAction& a = actions[next++];
+      const SongTime at = static_cast<SongTime>(a.frame) * 1'000'000 / kKeyRate;
+      if (a.down) {
+        keys.press(a.lane, a.on_note, at);
+      } else {
+        keys.release(a.lane, a.completed, at);
+      }
+    }
+    std::fill(out.begin(), out.end(), 0.0f);
+    keys.render(out.data(), kBlock);
+    for (const float s : out) energy += s * s;
+  }
+  return energy;
+}
+
+// A player for the two samples; `plain` turns the rules off.
+void set_up(KeySound& keys, const std::vector<float>& press, const std::vector<float>& hit,
+            bool plain = false) {
+  keys.set_press_sample(press.data(), press.size());
+  keys.set_hit_sample(hit.data(), hit.size());
+  keys.set_plain(plain);
+}
+
+// Every press sounds. A press that lands on a note gets a second, brighter
+// layer; one that hits nothing is the plain key sound, quieter; a release
+// sounds only when it carries a hold to its end.
+void test_key_sound_every_press_sounds() {
+  const std::vector<float> press = sine(1000.0f, 0.06f);
+  const std::vector<float> hit = sine(2000.0f, 0.06f);
+  {
+    KeySound keys(kKeyRate, 2, kGameLanes);
+    set_up(keys, press, hit);
+    const float energy = play_keys(keys, {{0, 0, true, true, false}}, 4800);
+    CHECK(energy > 0.0f);
+    CHECK_EQ(keys.stats().voices_started, 2u);
+  }
+  {
+    KeySound keys(kKeyRate, 2, kGameLanes);
+    set_up(keys, press, hit);
+    const float on_note = play_keys(keys, {{0, 0, true, true, false}}, 4800);
+    KeySound other(kKeyRate, 2, kGameLanes);
+    set_up(other, press, hit);
+    const float empty = play_keys(other, {{0, 0, true, false, false}}, 4800);
+    CHECK_EQ(other.stats().voices_started, 1u);
+    CHECK(on_note > empty * 2.0f);
+  }
+  {
+    KeySound keys(kKeyRate, 2, kGameLanes);
+    set_up(keys, press, hit);
+    play_keys(keys, {{0, 0, true, false, false}, {2400, 0, false, false, true}}, 4800);
+    CHECK_EQ(keys.stats().voices_started, 2u);
+    KeySound other(kKeyRate, 2, kGameLanes);
+    set_up(other, press, hit);
+    play_keys(other, {{0, 0, true, false, false}, {2400, 0, false, false, false}}, 4800);
+    CHECK_EQ(other.stats().voices_started, 1u);
+  }
+}
+
+// A key that is already down cannot go down again: the second press is the
+// switch bouncing, and is not heard.
+void test_key_sound_ignores_a_bounce() {
+  const std::vector<float> press = sine(1000.0f, 0.06f);
+  const std::vector<float> hit = sine(2000.0f, 0.06f);
+  KeySound keys(kKeyRate, 2, kGameLanes);
+  set_up(keys, press, hit);
+  const float once = play_keys(keys, {{0, 1, true, false, false}}, 4800);
+  KeySound twice(kKeyRate, 2, kGameLanes);
+  set_up(twice, press, hit);
+  const float bounced = play_keys(twice, {{0, 1, true, false, false}, {480, 1, true, false, false}}, 4800);
+  CHECK_EQ(twice.stats().voices_started, 1u);
+  CHECK(near(once, bounced));
+  // With a release in between it is a second press, and sounds.
+  KeySound again(kKeyRate, 2, kGameLanes);
+  set_up(again, press, hit);
+  play_keys(again, {{0, 1, true, false, false}, {480, 1, false, false, false}, {960, 1, true, false, false}}, 4800);
+  CHECK_EQ(again.stats().voices_started, 2u);
+}
+
+// Keys pressed together are one chord: thicker than one key, but not as loud
+// as two keys at full level. Without the rules, the same two presses stack.
+void test_key_sound_chord_is_thicker_not_louder() {
+  const std::vector<float> press = sine(1000.0f, 0.06f);
+  const std::vector<float> hit = sine(2000.0f, 0.06f);
+  const std::vector<KeyAction> chord = {{0, 0, true, true, false}, {240, 3, true, true, false}};
+  const std::vector<KeyAction> apart = {{0, 0, true, true, false}, {9600, 3, true, true, false}};
+  KeySound one(kKeyRate, 2, kGameLanes);
+  set_up(one, press, hit);
+  const float single = play_keys(one, {{0, 0, true, true, false}}, 14400);
+  KeySound together(kKeyRate, 2, kGameLanes);
+  set_up(together, press, hit);
+  const float chord_energy = play_keys(together, chord, 14400);
+  KeySound separate(kKeyRate, 2, kGameLanes);
+  set_up(separate, press, hit);
+  const float apart_energy = play_keys(separate, apart, 14400);
+  CHECK_EQ(together.stats().voices_started, 4u);
+  CHECK(chord_energy > single * 1.2f);
+  CHECK(chord_energy < apart_energy * 0.9f);
+
+  KeySound plain_together(kKeyRate, 2, kGameLanes);
+  set_up(plain_together, press, hit, true);
+  const float plain_chord = play_keys(plain_together, chord, 14400);
+  KeySound plain_separate(kKeyRate, 2, kGameLanes);
+  set_up(plain_separate, press, hit, true);
+  const float plain_apart = play_keys(plain_separate, apart, 14400);
+  CHECK(plain_chord > plain_apart * 1.3f);
+}
+
+// A key pressed again while its own sound is still ringing cuts it short, so
+// that a fast run does not pile up tails.
+void test_key_sound_cuts_its_own_tail() {
+  const std::vector<float> press(24000, 0.25f);  // half a second
+  const std::vector<float> hit(24000, 0.25f);
+  KeySound keys(kKeyRate, 2, kGameLanes);
+  set_up(keys, press, hit);
+  play_keys(keys, {{0, 2, true, false, false}, {2400, 2, false, false, false}, {4800, 2, true, false, false}},
+            9600);
+  // The first sound is gone by now; only the second is still ringing.
+  CHECK_EQ(keys.stats().voices, 1u);
+  // A press on another lane leaves it alone.
+  KeySound other(kKeyRate, 2, kGameLanes);
+  set_up(other, press, hit);
+  play_keys(other, {{0, 2, true, false, false}, {4800, 1, true, false, false}}, 9600);
+  CHECK_EQ(other.stats().voices, 2u);
+}
+
+// Each lane has its own pitch, so that four keys are not one key four times.
+void test_key_sound_lanes_have_their_own_pitch() {
+  const std::vector<float> press = sine(1000.0f, 0.06f);
+  const std::vector<float> hit = sine(2000.0f, 0.06f);
+  const auto crossings = [&](int lane) {
+    KeySound keys(kKeyRate, 1, kGameLanes);
+    keys.set_press_sample(press.data(), press.size());
+    keys.set_hit_sample(hit.data(), hit.size());
+    std::vector<float> out(2880);
+    keys.press(lane, false, 0);
+    keys.render(out.data(), out.size());
+    int count = 0;
+    for (std::size_t i = 1; i < out.size(); ++i) {
+      if ((out[i - 1] < 0.0f) != (out[i] < 0.0f)) ++count;
+    }
+    return count;
+  };
+  const int left = crossings(0);
+  const int right = crossings(3);
+  CHECK(left > 100);
+  CHECK(right > left + 4);
+}
+
 }  // namespace
 
 int main() {
@@ -574,6 +755,11 @@ int main() {
       {"spectrum_finds_the_band_of_a_tone", test_spectrum_finds_the_band_of_a_tone},
       {"spectrum_bands_hold_one_tone_each", test_spectrum_bands_hold_one_tone_each},
       {"spectrum_falls_when_the_music_stops", test_spectrum_falls_when_the_music_stops},
+      {"key_sound_every_press_sounds", test_key_sound_every_press_sounds},
+      {"key_sound_ignores_a_bounce", test_key_sound_ignores_a_bounce},
+      {"key_sound_chord_is_thicker_not_louder", test_key_sound_chord_is_thicker_not_louder},
+      {"key_sound_cuts_its_own_tail", test_key_sound_cuts_its_own_tail},
+      {"key_sound_lanes_have_their_own_pitch", test_key_sound_lanes_have_their_own_pitch},
   };
   for (const Test& test : tests) {
     const int before = g_failures;
