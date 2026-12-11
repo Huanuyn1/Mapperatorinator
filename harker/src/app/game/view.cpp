@@ -28,11 +28,19 @@ constexpr SongTime kMissAfter = 300'000;  // good window + input grace
 // How long each part of a hit lasts, in song time.
 constexpr SongTime kFlash = 130'000;       // the burst of light on the key dies away
 constexpr SongTime kPop = 120'000;         // the note that was hit swells and is gone
-constexpr SongTime kKeyGlow = 180'000;     // the key stays lit this long after a hit
+constexpr SongTime kKeySolid = 140'000;    // a key that was hit stays solid this long
+constexpr SongTime kKeyFade = 140'000;     // and then fades back
 constexpr SongTime kBeam = 220'000;        // the light up the lane dies away
-constexpr SongTime kRing = 220'000;        // the ring around the receptor opens
+constexpr SongTime kRing = 220'000;        // the ring around the key opens
 constexpr SongTime kRingSlow = 340'000;    // a second, thinner ring follows it
 constexpr SongTime kSparks = 380'000;      // the sparks fly and fade
+
+// The key of a lane: a patch of the road around the judgement line. These
+// are how far it reaches above and below the line, in pixels, and how far it
+// stays from the edges of its lane.
+constexpr float kKeyAbove = 60.0f;
+constexpr float kKeyBelow = 40.0f;
+constexpr float kKeyInset = 8.0f;
 constexpr SongTime kComboPunch = 80'000;   // the combo number is knocked, and comes back
 constexpr SongTime kWord = 450'000;        // how long the word of a judgement stays
 
@@ -142,11 +150,12 @@ float rounded_rect_edge(float px, float py, float w, float h, float r) {
          std::min(std::max(dx, dy), 0.0f) - r;
 }
 
-// How much of the pixel at (px, py) is inside the rounded rectangle `w` by
-// `h` with corner radius `r`: 1 fully inside, 0 fully outside, and a one
-// pixel fade at the edges. This is the anti-aliasing the baked faces get.
-float rounded_rect_coverage(float px, float py, float w, float h, float r) {
-  return std::clamp(0.5f - rounded_rect_edge(px, py, w, h, r), 0.0f, 1.0f);
+// The four corners of a quad, as an outline of four lines.
+void append_outline(std::vector<SDL_Vertex>& out, const geometry::Vec2* corners, float thickness,
+                    SDL_Color color) {
+  for (int i = 0; i < 4; ++i) {
+    Paint::append_line(out, corners[i], corners[(i + 1) % 4], thickness, color);
+  }
 }
 
 // One note as a textured quad cut from the atlas: lane `lane`'s block, tinted
@@ -167,23 +176,8 @@ void append_note_sprite(std::vector<SDL_Vertex>& out, int lane, float x0, float 
   out.insert(out.end(), quad, quad + 6);
 }
 
-// A receptor as one textured quad cut from the whole receptor texture, tinted
-// the lane's colour.
-void append_receptor(std::vector<SDL_Vertex>& out, float x0, float top, float w, float h,
-                     SDL_Color color) {
-  const SDL_FColor tint = {static_cast<float>(color.r) / 255.0f,
-                           static_cast<float>(color.g) / 255.0f,
-                           static_cast<float>(color.b) / 255.0f, static_cast<float>(color.a) / 255.0f};
-  const SDL_Vertex quad[6] = {
-      {{x0, top}, tint, {0.0f, 0.0f}},       {{x0 + w, top}, tint, {1.0f, 0.0f}},
-      {{x0 + w, top + h}, tint, {1.0f, 1.0f}}, {{x0, top}, tint, {0.0f, 0.0f}},
-      {{x0 + w, top + h}, tint, {1.0f, 1.0f}}, {{x0, top + h}, tint, {0.0f, 1.0f}},
-  };
-  out.insert(out.end(), quad, quad + 6);
-}
-
 // The same for a whole texture of its own, with a tint of its own: the burst
-// of a hit, the light that fills a key.
+// of a hit.
 void append_sprite(std::vector<SDL_Vertex>& out, float x0, float top, float w, float h,
                    SDL_FColor tint) {
   const SDL_Vertex quad[6] = {
@@ -202,8 +196,7 @@ SDL_FColor to_fcolor(SDL_Color color, float alpha) {
 }  // namespace
 
 View::~View() {
-  for (SDL_Texture* texture : {note_atlas_, judge_tex_, receptor_tex_, key_fill_tex_, burst_tex_, sun_tex_,
-                               vignette_tex_, scan_tex_}) {
+  for (SDL_Texture* texture : {note_atlas_, judge_tex_, burst_tex_, sun_tex_, vignette_tex_, scan_tex_}) {
     if (texture != nullptr) SDL_DestroyTexture(texture);
   }
 }
@@ -221,9 +214,9 @@ void View::ensure_skin(Paint& paint, const Theme::Color::Vapor& v, const Theme::
   // is one textured quad.
   {
     constexpr int kCell = 256;
-    constexpr int kFace = 64;
-    constexpr float kRadius = 20.0f;
-    constexpr float kRim = 18.0f;  // how far inside its cell the halo's face sits: the glow's reach
+    constexpr int kFace = 84;
+    constexpr float kRadius = 14.0f;
+    constexpr float kRim = 20.0f;  // how far inside its cell the halo's face sits: the glow's reach
     SDL_Surface* surface = SDL_CreateSurface(kCell * kGameLanes, kFace * 2, SDL_PIXELFORMAT_RGBA32);
     if (surface != nullptr) {
       for (int lane = 0; lane < kGameLanes; ++lane) {
@@ -306,42 +299,7 @@ void View::ensure_skin(Paint& paint, const Theme::Color::Vapor& v, const Theme::
     }
   }
 
-  // The receptor: the key a note lands on. A white rounded frame, brighter
-  // along its top, over a faint fill; tinted per lane when it is drawn. With
-  // it, the light that fills the key when it is pressed, brightest at its
-  // foot. And the burst of a hit: a soft disc of light.
-  {
-    constexpr int kRecW = 128;
-    constexpr int kRecH = 64;
-    constexpr float kRecR = 14.0f;
-    constexpr float kRecBorder = 4.0f;
-    SDL_Surface* rec = SDL_CreateSurface(kRecW, kRecH, SDL_PIXELFORMAT_RGBA32);
-    SDL_Surface* fill = SDL_CreateSurface(kRecW, kRecH, SDL_PIXELFORMAT_RGBA32);
-    if (rec != nullptr && fill != nullptr) {
-      for (int y = 0; y < kRecH; ++y) {
-        for (int x = 0; x < kRecW; ++x) {
-          const float px = static_cast<float>(x) + 0.5f;
-          const float py = static_cast<float>(y) + 0.5f;
-          const float t = py / static_cast<float>(kRecH);
-          const float outer = rounded_rect_coverage(px, py, kRecW, kRecH, kRecR);
-          const float inner = rounded_rect_coverage(px - kRecBorder, py - kRecBorder,
-                                                   kRecW - 2.0f * kRecBorder, kRecH - 2.0f * kRecBorder,
-                                                   kRecR - kRecBorder);
-          const float frame = std::clamp(outer - inner, 0.0f, 1.0f) * (1.0f - 0.3f * t) + inner * 0.10f;
-          SDL_WriteSurfacePixel(rec, x, y, 255, 255, 255, static_cast<Uint8>(255.0f * std::min(frame, 1.0f)));
-          const float lit = inner * (0.20f + 0.80f * t * t);
-          SDL_WriteSurfacePixel(fill, x, y, 255, 255, 255, static_cast<Uint8>(255.0f * lit));
-        }
-      }
-      receptor_tex_ = SDL_CreateTextureFromSurface(paint.renderer(), rec);
-      key_fill_tex_ = SDL_CreateTextureFromSurface(paint.renderer(), fill);
-    }
-    if (rec != nullptr) SDL_DestroySurface(rec);
-    if (fill != nullptr) SDL_DestroySurface(fill);
-    for (SDL_Texture* texture : {receptor_tex_, key_fill_tex_}) {
-      if (texture != nullptr) SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_LINEAR);
-    }
-  }
+  // The burst of a hit: a soft disc of light.
   {
     constexpr int kBurst = 64;
     constexpr float kMiddle = static_cast<float>(kBurst) / 2.0f;
@@ -606,6 +564,32 @@ void View::draw(Frame& frame) {
   const auto depth_of = [&](SongTime time) {
     return static_cast<float>(time - state.song_now) / 1'000'000.0f * speed;
   };
+  // Where a depth is on the screen. Above the judgement line the road is in
+  // perspective; below it the lanes are the flat columns the input code maps
+  // a touch with, and a note goes on at the speed it had when it crossed.
+  const auto y_at = [&](float depth) { return depth >= 0.0f ? road.y_of(depth) : g.judge_y - depth; };
+  const auto x_at = [&](float x, float depth) { return depth >= 0.0f ? road.x_of(x, depth) : x; };
+  const auto scale_at = [&](float depth) { return depth >= 0.0f ? road.scale_at(depth) : 1.0f; };
+  // The four corners of a lane's key, from its top left clockwise: a patch of
+  // the road around the judgement line, in perspective above it and flat
+  // below. `grow` scales it about its middle, which is what a ring does when
+  // it opens.
+  const float key_top = g.judge_y - kKeyAbove;
+  const float key_bottom = std::min(g.judge_y + kKeyBelow, height);
+  const float key_depth = road.camera * (g.judge_y - key_top) / (key_top - road.vanish_y);
+  const auto key_patch = [&](int lane, float grow, geometry::Vec2* corners) {
+    const float x0 = field.lane_x(lane) + kKeyInset;
+    const float x1 = field.lane_x(lane) + g.lane_width - kKeyInset;
+    const float cx = (x0 + x1) / 2.0f;
+    const float cy = (key_top + key_bottom) / 2.0f;
+    const auto scaled = [&](float x, float y) {
+      return geometry::Vec2{cx + (x - cx) * grow, cy + (y - cy) * grow};
+    };
+    corners[0] = scaled(x_at(x0, key_depth), key_top);
+    corners[1] = scaled(x_at(x1, key_depth), key_top);
+    corners[2] = scaled(x1, key_bottom);
+    corners[3] = scaled(x0, key_bottom);
+  };
   const Hits hits = latest_hits(chart, *state.results, state.song_now, lanes);
   const auto lane_color = [&](int lane) {
     return v.lane[static_cast<std::size_t>(lane) % v.lane.size()];
@@ -734,17 +718,14 @@ void View::draw(Frame& frame) {
       const float raw = depth_of(note.time);
       const bool held = note_state == NoteState::Holding;
       const bool dead = note_state == NoteState::Missed;
-      // Past the line a note that has not been hit creeps down at a quarter
-      // speed, so it stays visible until it is actually given up as a miss
-      // instead of falling off the screen first.
-      const float depth =
-          held ? 0.0f : (raw >= 0.0f ? raw : std::max(raw * 0.25f, -0.6f * road.camera));
-      const float tail_depth =
-          note.is_hold() ? std::max(depth_of(note.end_time), -0.6f * road.camera) : depth;
+      // A note that was not hit goes on at the speed it had when it crossed
+      // the line, and is off the bottom before it is given up.
+      const float depth = held ? 0.0f : raw;
+      const float tail_depth = note.is_hold() ? depth_of(note.end_time) : depth;
       // Not on the road yet, or gone below the picture. A hold whose head is
       // gone still has its tail on the way.
       if (raw > ahead) return;
-      const bool head_gone = !held && road.y_of(depth) - half > height;
+      const bool head_gone = !held && y_at(depth) - half > height;
       if (head_gone && !(note.is_hold() && tail_on_the_way)) return;
       const SDL_Color base = dead ? v.dead : lane_color(lane);
       if (note.is_hold()) {
@@ -756,22 +737,20 @@ void View::draw(Frame& frame) {
           const float middle = (x0 + x1) / 2.0f;
           // The body is solid enough to read as "hold this": a bar that must
           // be kept pressed, not a tap.
-          Paint::append_quad(holds, {road.x_of(x0, from), road.y_of(from)},
-                             {road.x_of(x1, from), road.y_of(from)},
-                             {road.x_of(x1, to), road.y_of(to)}, {road.x_of(x0, to), road.y_of(to)},
+          Paint::append_quad(holds, {x_at(x0, from), y_at(from)}, {x_at(x1, from), y_at(from)},
+                             {x_at(x1, to), y_at(to)}, {x_at(x0, to), y_at(to)},
                              with_alpha(base, 0.25f), with_alpha(base, 0.90f));
-          Paint::append_quad(holds, {road.x_of(middle - 5.0f, from), road.y_of(from)},
-                             {road.x_of(middle + 5.0f, from), road.y_of(from)},
-                             {road.x_of(middle + 5.0f, to), road.y_of(to)},
-                             {road.x_of(middle - 5.0f, to), road.y_of(to)},
+          Paint::append_quad(holds, {x_at(middle - 5.0f, from), y_at(from)},
+                             {x_at(middle + 5.0f, from), y_at(from)},
+                             {x_at(middle + 5.0f, to), y_at(to)}, {x_at(middle - 5.0f, to), y_at(to)},
                              with_alpha(v.text, 0.12f), with_alpha(v.text, 0.70f));
         }
       }
       if (head_gone) return;
-      const float s = road.scale_at(depth);
-      const float y = road.y_of(depth);
+      const float s = scale_at(depth);
+      const float y = y_at(depth);
       const float h = g.note_height * s;
-      const float x0 = road.x_of(field.lane_x(lane) + g.note_inset, depth);
+      const float x0 = x_at(field.lane_x(lane) + g.note_inset, depth);
       const float w = (g.lane_width - 2.0f * g.note_inset) * s;
       const float top = y - h / 2.0f;
       // The tint dims the face with distance and greys a miss; the atlas
@@ -842,44 +821,62 @@ void View::draw(Frame& frame) {
     }
   }
 
-  // The judgement line and, on each lane, the receptor — the outline of where
-  // a note lands. Both are baked textures: the line glows and the frame is
-  // rounded instead of being hard-edged geometry.
+  // On each lane the key: a patch of the road around the judgement line, in
+  // perspective above it and flat below. At rest it is a faint glow with a
+  // line of light where a note lands; a key that is down glows; a key that
+  // was just hit is solid for a moment.
   {
+    auto& keys = batch_a_;
+    auto& glows = batch_b_;
+    keys.clear();
+    glows.clear();
+    for (int lane = 0; lane < lanes; ++lane) {
+      geometry::Vec2 corners[4];
+      key_patch(lane, 1.0f, corners);
+      const float x0 = field.lane_x(lane) + kKeyInset;
+      const float x1 = field.lane_x(lane) + g.lane_width - kKeyInset;
+      const bool down = lane < kGameLanes && state.lane_down[static_cast<std::size_t>(lane)];
+      const SongTime age = hits.age[static_cast<std::size_t>(lane)];
+      const bool struck = age >= 0 && hits.grade[static_cast<std::size_t>(lane)] != Grade::Miss;
+      const float solid =
+          struck ? (age < kKeySolid
+                        ? 1.0f
+                        : std::max(1.0f - static_cast<float>(age - kKeySolid) / static_cast<float>(kKeyFade), 0.0f))
+                : 0.0f;
+      const SDL_Color color = lane_color(lane);
+      const SDL_Color bright = towards(color, v.text, 0.30f);
+      // At rest: a faint fill, a thin outline, and a line of light where the
+      // note lands.
+      Paint::append_quad(keys, corners[0], corners[1], corners[2], corners[3], with_alpha(color, 0.03f),
+                         with_alpha(color, 0.10f));
+      append_outline(keys, corners, down ? 2.0f : 1.5f, with_alpha(color, down ? 0.95f : 0.55f));
+      Paint::append_line(keys, {x0, g.judge_y}, {x1, g.judge_y}, 3.0f, with_alpha(bright, 0.9f));
+      if (solid > 0.0f) {
+        // Solid: the whole patch in the lane's colour, brightest at the line.
+        Paint::append_quad(keys, corners[0], corners[1], {x1, g.judge_y}, {x0, g.judge_y},
+                           with_alpha(color, 0.92f * solid), with_alpha(bright, 0.96f * solid));
+        Paint::append_quad(keys, {x0, g.judge_y}, {x1, g.judge_y}, corners[2], corners[3],
+                           with_alpha(bright, 0.96f * solid), with_alpha(color, 0.92f * solid));
+      }
+      // A glow that only adds to what is under it: faint at rest, strong
+      // while the key is down, and brightest at the line where a note lands.
+      const float glow = down ? 0.50f : 0.14f + 0.30f * solid;
+      Paint::append_quad(glows, corners[0], corners[1], {x1, g.judge_y}, {x0, g.judge_y},
+                         with_alpha(color, glow * 0.10f), with_alpha(color, glow));
+      Paint::append_quad(glows, {x0, g.judge_y}, {x1, g.judge_y}, corners[2], corners[3],
+                         with_alpha(color, glow), with_alpha(color, glow * 0.55f));
+    }
+    flush(paint, keys);
+    paint.set_blend(Paint::Blend::Add);
+    flush(paint, glows);
+    paint.set_blend(Paint::Blend::Alpha);
+
+    // The judgement line: its glow, and the line itself, mint at one end,
+    // white in the middle, amber at the other.
     if (judge_tex_ != nullptr) {
       paint.texture(judge_tex_, SDL_FRect{field.field_x() - 10.0f, g.judge_y - 8.0f,
                                           field.field_width() + 20.0f, 16.0f});
     }
-    auto& receptors = batch_a_;
-    auto& fills = batch_b_;
-    receptors.clear();
-    fills.clear();
-    // The receptor is taller than the note and centred on the judgement line,
-    // so the landing spot reads clearly and grows evenly up and down. A key
-    // that is down, or was struck a moment ago, fills with light.
-    const float receptor_h = g.note_height * 2.0f;
-    for (int lane = 0; lane < lanes; ++lane) {
-      const float x0 = field.lane_x(lane) + g.note_inset;
-      const float w = g.lane_width - 2.0f * g.note_inset;
-      const bool down = lane < kGameLanes && state.lane_down[static_cast<std::size_t>(lane)];
-      const SongTime age = hits.age[static_cast<std::size_t>(lane)];
-      const bool struck = age >= 0 && age < kKeyGlow && hits.grade[static_cast<std::size_t>(lane)] != Grade::Miss;
-      const float glow = struck ? 1.0f - static_cast<float>(age) / static_cast<float>(kKeyGlow) : 0.0f;
-      append_receptor(receptors, x0, g.judge_y - receptor_h / 2.0f, w, receptor_h,
-                      with_alpha(lane_color(lane), down || struck ? 1.0f : 0.8f));
-      const float lit = std::max(down ? 0.5f : 0.0f, glow);
-      if (lit > 0.0f) {
-        append_receptor(fills, x0, g.judge_y - receptor_h / 2.0f, w, receptor_h,
-                        with_alpha(lane_color(lane), lit));
-      }
-    }
-    if (receptor_tex_ != nullptr) {
-      paint.geometry(receptor_tex_, receptors.data(), static_cast<int>(receptors.size()));
-    }
-    if (key_fill_tex_ != nullptr) {
-      paint.geometry(key_fill_tex_, fills.data(), static_cast<int>(fills.size()));
-    }
-    // The line itself, mint at one end, white in the middle, amber at the other.
     auto& line = batch_a_;
     line.clear();
     const float x0 = field.field_x() - 10.0f;
@@ -903,8 +900,6 @@ void View::draw(Frame& frame) {
     sparks.clear();
     rings.clear();
     bursts.clear();
-    const float receptor_h = g.note_height * 2.0f;
-    const float key_w = g.lane_width - 2.0f * g.note_inset;
     for (int lane = 0; lane < lanes; ++lane) {
       const SongTime age = hits.age[static_cast<std::size_t>(lane)];
       if (age < 0 || hits.grade[static_cast<std::size_t>(lane)] == Grade::Miss) continue;
@@ -913,24 +908,23 @@ void View::draw(Frame& frame) {
         // The burst: white at the first instant, the lane's colour as it fades.
         const float k = static_cast<float>(age) / static_cast<float>(kFlash);
         const float w = g.lane_width * (1.3f + 0.5f * k);
-        const float h = g.note_height * (2.6f + 1.2f * k);
+        const float h = g.note_height * (2.0f + 1.0f * k);
         append_sprite(bursts, cx - w / 2.0f, g.judge_y - h / 2.0f, w, h,
                       to_fcolor(towards(v.text, lane_color(lane), k), 0.9f * (1.0f - k) * (1.0f - k)));
       }
+      // The rings are the key's own outline, opening; the second one opens
+      // further and is fainter.
+      geometry::Vec2 corners[4];
       if (age < kRing) {
         const float k = static_cast<float>(age) / static_cast<float>(kRing);
-        const float grown_w = key_w * (1.0f + 0.8f * k);
-        const float grown_h = receptor_h * (1.0f + 1.0f * k);
-        append_receptor(rings, cx - grown_w / 2.0f, g.judge_y - grown_h / 2.0f, grown_w, grown_h,
-                        with_alpha(lane_color(lane), 0.95f * (1.0f - k)));
+        key_patch(lane, 1.0f + 0.8f * k, corners);
+        append_outline(rings, corners, 4.0f * (1.0f - k) + 1.0f, with_alpha(lane_color(lane), 0.95f * (1.0f - k)));
       }
       if (age < kRingSlow) {
-        // The second ring opens further and is fainter.
         const float k = static_cast<float>(age) / static_cast<float>(kRingSlow);
-        const float grown_w = key_w * (1.0f + 1.3f * k);
-        const float grown_h = receptor_h * (1.0f + 1.6f * k);
-        append_receptor(rings, cx - grown_w / 2.0f, g.judge_y - grown_h / 2.0f, grown_w, grown_h,
-                        with_alpha(lane_color(lane), 0.5f * (1.0f - k) * (1.0f - k)));
+        key_patch(lane, 1.0f + 1.3f * k, corners);
+        append_outline(rings, corners, 3.0f * (1.0f - k) + 1.0f,
+                       with_alpha(lane_color(lane), 0.5f * (1.0f - k) * (1.0f - k)));
       }
     }
     // The sparks of the latest hits: fourteen a hit, each on a path of its
@@ -960,9 +954,7 @@ void View::draw(Frame& frame) {
                                       0.9f * std::pow(1.0f - k, 1.5f)));
       }
     }
-    if (receptor_tex_ != nullptr) {
-      paint.geometry(receptor_tex_, rings.data(), static_cast<int>(rings.size()));
-    }
+    flush(paint, rings);
     paint.set_blend(Paint::Blend::Add);
     if (burst_tex_ != nullptr) {
       paint.geometry(burst_tex_, bursts.data(), static_cast<int>(bursts.size()));

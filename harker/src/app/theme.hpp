@@ -154,8 +154,8 @@ struct Theme {
       SongTime draw_ahead = 1'000'000;
       // A note: a rounded bar this high, this far in from the edges of its
       // lane, The body of a hold is narrower.
-      float note_height = 38.0f;
-      float note_inset = 10.0f;
+      float note_height = 52.0f;
+      float note_inset = 6.0f;
       float hold_inset = 30.0f;
       // How far past the judgement line a note is still drawn, fading out.
       float progress_height = 4.0f;
