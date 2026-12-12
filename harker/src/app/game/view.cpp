@@ -158,20 +158,47 @@ void append_outline(std::vector<SDL_Vertex>& out, const geometry::Vec2* corners,
   }
 }
 
+// A note on the road: its far edge and its near edge, each with its own
+// width, so that the note lies on the road in perspective instead of
+// standing up in front of it.
+struct NoteQuad {
+  float far_x = 0.0f;
+  float far_w = 0.0f;
+  float far_y = 0.0f;
+  float near_x = 0.0f;
+  float near_w = 0.0f;
+  float near_y = 0.0f;
+};
+
+// The same note with every edge moved out by `reach`: the glow around it.
+NoteQuad expand_note(const NoteQuad& note, float reach) {
+  NoteQuad out;
+  out.far_x = note.far_x - reach;
+  out.far_w = note.far_w + 2.0f * reach;
+  out.far_y = note.far_y - reach;
+  out.near_x = note.near_x - reach;
+  out.near_w = note.near_w + 2.0f * reach;
+  out.near_y = note.near_y + reach;
+  return out;
+}
+
 // One note as a textured quad cut from the atlas: lane `lane`'s block, tinted
 // by `tint` so the same atlas serves every lane, the far ones dimmed and the
 // missed ones grey. The atlas has two rows: the face in the upper half
 // (`v` from 0 to 0.5) and the soft halo in the lower one (0.5 to 1).
-void append_note_sprite(std::vector<SDL_Vertex>& out, int lane, float x0, float top, float w,
-                        float h, SDL_FColor tint, bool halo) {
+void append_note_sprite(std::vector<SDL_Vertex>& out, int lane, const NoteQuad& note,
+                        SDL_FColor tint, bool halo) {
   const float u0 = static_cast<float>(lane) / static_cast<float>(kGameLanes);
   const float u1 = static_cast<float>(lane + 1) / static_cast<float>(kGameLanes);
   const float v0 = halo ? 0.5f : 0.0f;
   const float v1 = halo ? 1.0f : 0.5f;
   const SDL_Vertex quad[6] = {
-      {{x0, top}, tint, {u0, v0}},           {{x0 + w, top}, tint, {u1, v0}},
-      {{x0 + w, top + h}, tint, {u1, v1}},   {{x0, top}, tint, {u0, v0}},
-      {{x0 + w, top + h}, tint, {u1, v1}},   {{x0, top + h}, tint, {u0, v1}},
+      {{note.far_x, note.far_y}, tint, {u0, v0}},
+      {{note.far_x + note.far_w, note.far_y}, tint, {u1, v0}},
+      {{note.near_x + note.near_w, note.near_y}, tint, {u1, v1}},
+      {{note.far_x, note.far_y}, tint, {u0, v0}},
+      {{note.near_x + note.near_w, note.near_y}, tint, {u1, v1}},
+      {{note.near_x, note.near_y}, tint, {u0, v1}},
   };
   out.insert(out.end(), quad, quad + 6);
 }
@@ -206,25 +233,32 @@ void View::ensure_skin(Paint& paint, const Theme::Color::Vapor& v, const Theme::
   if (note_atlas_ != nullptr) return;
 
   // The notes: four columns side by side, one per lane, and two rows. Above,
-  // the face: a rounded block of the lane's colour, lit along its top and
-  // shaded at its foot, with a glass rim, a line of gloss and a light tube
-  // through the middle. Below, the halo: the colour of the lane, brightest
-  // under the face and gone at the rim. Four times the size they are drawn
-  // at, so that the detail survives the perspective; baked once, so a note
-  // is one textured quad.
+  // the face: a hologram, not a block. A shell of light with a second shell
+  // floating inside it, a wash of colour between the two that the road
+  // shows through, and the fine lines of a hologram across it all. Below,
+  // the halo: the colour of the lane, brightest under the face and gone at
+  // the rim. Four times the size they are drawn at, so that the detail
+  // survives the perspective; baked once, so a note is one textured quad.
   {
     constexpr int kCell = 256;
     constexpr int kFace = 84;
     constexpr float kRadius = 14.0f;
-    constexpr float kRim = 20.0f;  // how far inside its cell the halo's face sits: the glow's reach
+    constexpr float kRim = 18.0f;         // how far the glow reaches
+    constexpr float kShell = 6.0f;        // the outer shell's thickness
+    constexpr float kInnerInset = 20.0f;  // the inner shell's inset, sideways
+    constexpr float kInnerInsetY = 13.0f; // and up and down
+    constexpr float kInnerLift = 14.0f;   // and how far it floats above
+    constexpr float kInnerShell = 6.0f;
     SDL_Surface* surface = SDL_CreateSurface(kCell * kGameLanes, kFace * 2, SDL_PIXELFORMAT_RGBA32);
     if (surface != nullptr) {
       for (int lane = 0; lane < kGameLanes; ++lane) {
         const int bx = lane * kCell;
         const SDL_Color base = v.lane[static_cast<std::size_t>(lane)];
-        const SDL_Color lit = towards(base, v.text, 0.5f);
-        const SDL_Color hot = towards(base, v.text, 0.9f);
-        const SDL_Color dark = towards(base, v.glass, 0.38f);
+        const SDL_Color lit = towards(base, v.text, 0.25f);
+        const SDL_Color edge_color = towards(base, v.text, 0.8f);
+        // The second shell is a shade off the first, the way a hologram's
+        // fringes are a shade off its light.
+        const SDL_Color inner_color = towards(towards(base, v.text, 0.4f), v.halo, 0.3f);
         for (int y = 0; y < kFace; ++y) {
           for (int x = 0; x < kCell; ++x) {
             const float px = static_cast<float>(x) + 0.5f;
@@ -238,33 +272,47 @@ void View::ensure_skin(Paint& paint, const Theme::Color::Vapor& v, const Theme::
             const float glow = std::clamp(1.0f - std::max(shrunk, 0.0f) / kRim, 0.0f, 1.0f);
             SDL_WriteSurfacePixel(surface, bx + x, kFace + y, lit.r, lit.g, lit.b,
                                   static_cast<Uint8>(255.0f * glow * glow));
-            const float coverage = std::clamp(0.5f - edge, 0.0f, 1.0f);
-            if (coverage <= 0.0f) {
-              SDL_WriteSurfacePixel(surface, bx + x, y, 0, 0, 0, 0);
-              continue;
-            }
+
+            // The face, layered the way light is: the wash first, then the
+            // second shell, then the lit edge over both.
             const float t = py / static_cast<float>(kFace);
-            // The body: lit at the top, the lane's colour in the middle,
-            // shaded at the foot.
-            SDL_Color color =
-                t < 0.45f ? towards(lit, base, t / 0.45f) : towards(base, dark, (t - 0.45f) / 0.55f);
-            // A glass rim: the outermost pixels are lighter, most of all
-            // along the top.
-            const float rim = std::clamp(1.0f + edge / 4.0f, 0.0f, 1.0f);
-            color = towards(color, v.text, rim * (0.75f - 0.45f * t));
-            // A line of gloss under the top edge, fading towards the ends.
-            const float gloss =
-                std::clamp(1.0f - std::fabs(py - kFace * 0.17f) / 2.2f, 0.0f, 1.0f) *
-                std::clamp(std::min(px - kRadius, static_cast<float>(kCell) - kRadius - px) / 24.0f, 0.0f, 1.0f);
-            color = towards(color, v.text, gloss * 0.7f);
-            // The light tube through the middle, with a glow around it.
-            const float tube = rounded_rect_edge(px - kCell * 0.10f, py - kFace * 0.35f, kCell * 0.80f,
-                                                kFace * 0.30f, kFace * 0.15f);
-            const float aura = std::clamp(1.0f - std::max(tube, 0.0f) / 12.0f, 0.0f, 1.0f);
-            color = towards(color, hot, aura * aura * 0.45f);
-            color = towards(color, hot, std::clamp(0.5f - tube, 0.0f, 1.0f));
+            const float inside = std::clamp(-edge / 2.5f, 0.0f, 1.0f);
+            // The fine lines across a hologram.
+            const float scan = 0.84f + 0.16f * std::sin(py * 0.58f);
+            // The second shell: the same shape, smaller, floating above the
+            // first, so that the two read as two planes.
+            const float inner_edge =
+                rounded_rect_edge(px, py + kInnerLift, kCell - 2.0f * kInnerInset,
+                                  kFace - 2.0f * kInnerInsetY, 8.0f);
+            const float inner_shell =
+                std::clamp(1.0f - std::fabs(inner_edge + kInnerShell * 0.5f) / (kInnerShell * 0.5f),
+                           0.0f, 1.0f);
+            const float inner_inside = std::clamp(-inner_edge / 2.5f, 0.0f, 1.0f);
+            // The shell of the outer shape, on its boundary.
+            const float shell =
+                std::clamp(1.0f - std::fabs(edge + kShell * 0.5f) / (kShell * 0.5f), 0.0f, 1.0f);
+
+            SDL_Color color{0, 0, 0, 0};
+            float alpha = 0.0f;
+            const auto over = [&](const SDL_Color& c, float a) {
+              if (a <= 0.0f) return;
+              const float kept = alpha * (1.0f - a);
+              const float total = a + kept;
+              color.r = static_cast<Uint8>((c.r * a + color.r * kept) / total);
+              color.g = static_cast<Uint8>((c.g * a + color.g * kept) / total);
+              color.b = static_cast<Uint8>((c.b * a + color.b * kept) / total);
+              alpha = total;
+            };
+            // The wash: barely there, and the road shows through it. It is
+            // brightest at the top, where the projection is lit.
+            over(lit, inside * (0.34f - 0.24f * t) * scan);
+            // The second shell and the plane it floats over.
+            over(inner_color, inner_inside * 0.09f);
+            over(inner_color, inner_shell * 0.95f);
+            // The lit edge: brightest along the top, where the light is.
+            over(edge_color, shell * (0.95f - 0.42f * t));
             SDL_WriteSurfacePixel(surface, bx + x, y, color.r, color.g, color.b,
-                                  static_cast<Uint8>(255.0f * coverage));
+                                  static_cast<Uint8>(255.0f * alpha));
           }
         }
       }
@@ -570,6 +618,17 @@ void View::draw(Frame& frame) {
   const auto y_at = [&](float depth) { return depth >= 0.0f ? road.y_of(depth) : g.judge_y - depth; };
   const auto x_at = [&](float x, float depth) { return depth >= 0.0f ? road.x_of(x, depth) : x; };
   const auto scale_at = [&](float depth) { return depth >= 0.0f ? road.scale_at(depth) : 1.0f; };
+  // The depth of a point on the screen: the other way round from `y_at`.
+  // Above the line (a smaller y) the road narrows; below it the road is the
+  // flat columns the input uses.
+  const auto depth_at_y = [&](float y) {
+    if (y >= g.judge_y) return g.judge_y - y;
+    const float span = road.judge_y - road.vanish_y;
+    if (std::fabs(span) < 1e-3f) return 0.0f;
+    const float scale = (y - road.vanish_y) / span;
+    if (scale <= 1e-4f) return 1e6f;
+    return road.camera * (1.0f / scale - 1.0f);
+  };
   // The four corners of a lane's key, from its top left clockwise: a patch of
   // the road around the judgement line, in perspective above it and flat
   // below. `grow` scales it about its middle, which is what a ring does when
@@ -750,9 +809,22 @@ void View::draw(Frame& frame) {
       const float s = scale_at(depth);
       const float y = y_at(depth);
       const float h = g.note_height * s;
-      const float x0 = x_at(field.lane_x(lane) + g.note_inset, depth);
-      const float w = (g.lane_width - 2.0f * g.note_inset) * s;
+      const float half = (g.lane_width - 2.0f * g.note_inset) / 2.0f;
+      const float lane_centre = field.lane_x(lane) + g.lane_width / 2.0f;
       const float top = y - h / 2.0f;
+      // The note lies on the road: its far edge is further away, so it is
+      // narrower and it leans towards the vanishing point.
+      const float far_depth = depth_at_y(top);
+      const float near_depth = depth_at_y(top + h);
+      const float far_s = scale_at(far_depth);
+      const float near_s = scale_at(near_depth);
+      NoteQuad shape;
+      shape.far_x = x_at(lane_centre, far_depth) - half * far_s;
+      shape.far_w = 2.0f * half * far_s;
+      shape.far_y = top;
+      shape.near_x = x_at(lane_centre, near_depth) - half * near_s;
+      shape.near_w = 2.0f * half * near_s;
+      shape.near_y = top + h;
       // The tint dims the face with distance and greys a miss; the atlas
       // itself carries the lane's colour.
       const float dim = 1.0f - (1.0f - std::min(s, 1.0f)) * 0.4f;
@@ -760,17 +832,20 @@ void View::draw(Frame& frame) {
                                    : SDL_FColor{dim, dim, dim, 1.0f};
       if (!dead) {
         const float reach = 14.0f * s;
-        append_note_sprite(shadows, lane, x0 - reach, top - reach + 9.0f * s, w + 2.0f * reach,
-                           h + 2.0f * reach, SDL_FColor{0.0f, 0.0f, 0.0f, 0.60f}, true);
-        append_note_sprite(halos, lane, x0 - reach, top - reach, w + 2.0f * reach, h + 2.0f * reach,
+        NoteQuad shadow = expand_note(shape, reach);
+        shadow.far_y += 9.0f * s;
+        shadow.near_y += 9.0f * s;
+        append_note_sprite(shadows, lane, shadow, SDL_FColor{0.0f, 0.0f, 0.0f, 0.60f}, true);
+        append_note_sprite(halos, lane, expand_note(shape, reach),
                            SDL_FColor{1.0f, 1.0f, 1.0f, 0.40f * dim}, true);
       }
-      append_note_sprite(heads, lane, x0, top, w, h, tint, false);
+      append_note_sprite(heads, lane, shape, tint, false);
       // A hold wears a bright cap on its head: it is not a tap, it has to be
       // kept pressed. Without it the head reads like an ordinary note and the
       // player taps it, which misses the hold.
       if (note.is_hold()) {
-        ui::rect(holds, x0, top, w, std::max(1.5f, h * 0.14f), v.text);
+        ui::rect(holds, shape.near_x, shape.near_y - h * 0.05f, shape.near_w,
+                 std::max(1.5f, h * 0.10f), v.text);
       }
     };
 
@@ -802,8 +877,14 @@ void View::draw(Frame& frame) {
       const float k = static_cast<float>(age) / static_cast<float>(kPop);
       const float w = (g.lane_width - 2.0f * g.note_inset) * (1.0f + 0.45f * k);
       const float h = g.note_height * (1.0f + 0.9f * k);
-      append_note_sprite(pops, note.lane, field.lane_x(note.lane) + g.lane_width / 2.0f - w / 2.0f,
-                         g.judge_y - h / 2.0f, w, h,
+      NoteQuad pop;
+      pop.far_x = field.lane_x(note.lane) + g.lane_width / 2.0f - w / 2.0f;
+      pop.far_w = w;
+      pop.far_y = g.judge_y - h / 2.0f;
+      pop.near_x = pop.far_x;
+      pop.near_w = w;
+      pop.near_y = g.judge_y + h / 2.0f;
+      append_note_sprite(pops, note.lane, pop,
                          SDL_FColor{1.0f, 1.0f, 1.0f, 0.9f * (1.0f - k) * (1.0f - k)}, false);
     }
     // The shadows, the hold columns, the glows, the notes that were hit and
