@@ -159,7 +159,7 @@ bool App::init(const Options& options, std::string* error) {
   }
   // The note is only worth printing when there is something in it.
   if (!music_note.empty()) std::printf("%s\n", music_note.c_str());
-  // The two key sounds are assets, so that they can be swapped without a
+  // The key sounds are assets, so that they can be swapped without a
   // rebuild; the synthesized click and tick are the fallback when the assets
   // are absent.
   const std::string asset_root = asset_dir();
@@ -174,6 +174,16 @@ bool App::init(const Options& options, std::string* error) {
   };
   if (!load_sound("/sounds/key-press.wav", &key_press_)) key_press_ = make_click(kSampleRate);
   if (!load_sound("/sounds/key-end.wav", &key_end_)) key_end_ = make_tick(kSampleRate);
+  // The sharp layer is optional: without it the key is only its round body.
+  if (!asset_root.empty()) {
+    std::string sound_error;
+    key_bright_ = platform::decode_audio_file(asset_root + "/sounds/key-bright.wav", kSampleRate,
+                                               &sound_error);
+    if (key_bright_.empty()) {
+      std::fprintf(stderr, "key sound: /sounds/key-bright.wav: %s; the key stays round\n",
+                   sound_error.c_str());
+    }
+  }
   chime_ = make_chime(kSampleRate);
   tick_ = make_tick(kSampleRate);
 
@@ -868,6 +878,7 @@ bool App::start_song(std::string* error) {
   keys_ = std::make_unique<KeySound>(kSampleRate, kChannels, kGameLanes);
   keys_->set_press_sample(key_press_.data(), key_press_.size());
   keys_->set_end_sample(key_end_.data(), key_end_.size());
+  if (!key_bright_.empty()) keys_->set_bright_sample(key_bright_.data(), key_bright_.size());
   const float master_gain = static_cast<float>(settings.master_volume) / 100.0f;
   mixer_->set_master_gain(master_gain);
   mixer_->set_music_gain(static_cast<float>(settings.music_volume) / 100.0f);

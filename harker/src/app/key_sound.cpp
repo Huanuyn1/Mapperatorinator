@@ -55,6 +55,11 @@ void KeySound::set_end_sample(const float* samples, std::size_t frames) {
   end_frames_ = frames;
 }
 
+void KeySound::set_bright_sample(const float* samples, std::size_t frames) {
+  bright_ = samples;
+  bright_frames_ = frames;
+}
+
 void KeySound::set_plain(bool plain) { plain_ = plain; }
 
 void KeySound::limit(float* samples, std::size_t count) noexcept {
@@ -99,7 +104,16 @@ void KeySound::press(int lane, SongTime at, Tone tone) noexcept {
   const float cents =
       lane_cents(lane) + (alternate_[l] ? kAlternateCents : -kAlternateCents) + tone.cents;
   alternate_[l] = !alternate_[l];
-  push(Trigger{static_cast<std::int8_t>(lane), Kind::Press, gain, cents});
+  // The body of the key, and the sharp layer that takes its place when the
+  // music asks for it: the key changes its character with the song.
+  const float bright = std::clamp(tone.bright, 0.0f, 1.0f);
+  const bool has_bright = bright > 0.0f && bright_ != nullptr && bright_frames_ > 1;
+  push(Trigger{static_cast<std::int8_t>(lane), Kind::Press,
+               gain * (has_bright ? 1.0f - kBrightFade * bright : 1.0f), cents});
+  if (has_bright) {
+    push(Trigger{static_cast<std::int8_t>(lane), Kind::Bright, gain * bright * kBrightGain,
+                 cents});
+  }
 }
 
 void KeySound::release(int lane, bool completed, SongTime at) noexcept {
@@ -126,8 +140,9 @@ void KeySound::render(float* out, std::size_t frames) noexcept {
       }
     }
     const bool end = t.kind == Kind::End;
-    const float* data = end ? end_ : press_;
-    const std::size_t count = end ? end_frames_ : press_frames_;
+    const bool bright = t.kind == Kind::Bright;
+    const float* data = end ? end_ : (bright ? bright_ : press_);
+    const std::size_t count = end ? end_frames_ : (bright ? bright_frames_ : press_frames_);
     if (data == nullptr || count < 2) continue;
     Voice* voice = nullptr;
     for (Voice& v : voices_) {

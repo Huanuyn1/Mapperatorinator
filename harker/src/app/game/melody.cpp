@@ -18,6 +18,12 @@ constexpr float kCentsLimit = 700.0f;
 // key is out of tune with itself.
 constexpr float kHysteresis = 60.0f;
 
+// How much of the sharp layer is mixed in, and how far the melody has to be
+// above or below the song's register for that. Below the low end the key is
+// only its round body; above the high end it has the crack on top.
+constexpr float kBrightLow = 250.0f;
+constexpr float kBrightSpan = 750.0f;
+
 // The pentatonic scale: five steps of an octave, in cents. Every key lands
 // on one of them, so the key never sounds like it is missing a note.
 constexpr float kScale[5] = {0.0f, 200.0f, 400.0f, 700.0f, 900.0f};
@@ -69,6 +75,11 @@ void Melody::update(const Spectrum& spectrum) {
     if (to_current > to_target + kHysteresis) cents_ = target;
   }
   tone_.cents = cents_;
+
+  // How much of the sharp layer there is: the melody's own motion decides,
+  // so that a rising line both lifts the key and sharpens it, and a falling
+  // one makes it rounder again.
+  tone_.bright = std::clamp((raw + kBrightLow) / kBrightSpan, 0.0f, 1.0f);
 
   // How loud the song is, and so how loud the key is.
   const float loud = std::clamp(spectrum.rms() / kLoudReference, 0.0f, 1.0f);

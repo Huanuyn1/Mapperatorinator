@@ -49,11 +49,13 @@ class KeySound {
   static constexpr std::size_t kMaxVoices = 16;
 
   // How the key sounds at this moment, because of what the music is doing:
-  // the pitch it is shifted by, and how much louder it is than usual. The
-  // game works it out from the spectrum and hands it over with the press.
+  // the pitch it is shifted by, how much louder it is than usual, and how
+  // much of the bright layer is mixed in. The game works it out from the
+  // spectrum and hands it over with the press.
   struct Tone {
     float cents = 0.0f;
     float gain = 1.0f;
+    float bright = 0.0f;
   };
 
   // The rules, as numbers.
@@ -69,6 +71,12 @@ class KeySound {
   // comes out as loud as it can be. That is the point: it has to be heard
   // over the music, which is mixed at the same time.
   static constexpr float kMakeup = 1.8f;
+  // The style of the key: the round body of the key and the sharp layer
+  // take turns. The body fades out as the sharp layer comes in, so that the
+  // key really changes its character and is not just the same sound with
+  // something on top.
+  static constexpr float kBrightGain = 1.8f;
+  static constexpr float kBrightFade = 0.6f;
   // The limiter leaves a sum below this alone and bends anything above it
   // towards 1. It sits high enough that one key is not touched at the
   // default volumes, and only chords and keys over loud music are.
@@ -80,9 +88,11 @@ class KeySound {
   // Mono float PCM at the device's sample rate. The caller keeps ownership;
   // the buffers must outlive the player and must not be modified afterwards.
   // The press sound is the key itself; the end sound is what a hold sounds
-  // when it is carried to its end.
+  // when it is carried to its end; the bright sound is a sharp layer that is
+  // mixed in when the music is bright.
   void set_press_sample(const float* samples, std::size_t frames);
   void set_end_sample(const float* samples, std::size_t frames);
+  void set_bright_sample(const float* samples, std::size_t frames);
   // Off: every press plays the press sound as it is in its file, with the
   // lane's own pan but not its own pitch, with nothing cut, no end sound and
   // no boost. It is what the keys sounded like before the rules, kept for
@@ -125,7 +135,7 @@ class KeySound {
   Stats stats() const noexcept;
 
  private:
-  enum class Kind : std::uint8_t { Press, End };
+  enum class Kind : std::uint8_t { Press, End, Bright };
   struct Trigger {
     std::int8_t lane = -1;
     Kind kind = Kind::Press;
@@ -156,6 +166,8 @@ class KeySound {
   std::size_t press_frames_ = 0;
   const float* end_ = nullptr;
   std::size_t end_frames_ = 0;
+  const float* bright_ = nullptr;
+  std::size_t bright_frames_ = 0;
   bool plain_ = false;
 
   // What the rules remember. Only the game thread touches these.

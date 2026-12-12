@@ -92,10 +92,11 @@ bool write_wav(const std::string& path, const std::vector<float>& samples) {
 // game.
 std::vector<float> render(const std::vector<Event>& events, double seconds, bool plain,
                           const std::vector<float>& press, const std::vector<float>& end,
-                          const std::vector<float>* music) {
+                          const std::vector<float>& bright, const std::vector<float>* music) {
   KeySound keys(kRate, kChannels, kGameLanes);
   keys.set_press_sample(press.data(), press.size());
   keys.set_end_sample(end.data(), end.size());
+  if (!bright.empty()) keys.set_bright_sample(bright.data(), bright.size());
   keys.set_plain(plain);
   const std::size_t frames = static_cast<std::size_t>(seconds * kRate);
   std::vector<float> out(frames * kChannels, 0.0f);
@@ -210,6 +211,10 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "key-end.wav: %s; using the built-in tick\n", error.c_str());
     end = make_tick(kRate);
   }
+  std::vector<float> bright = platform::decode_audio_file(assets + "/sounds/key-bright.wav", kRate, &error);
+  if (bright.empty()) {
+    std::fprintf(stderr, "key-bright.wav: %s; the key has no sharp layer\n", error.c_str());
+  }
   std::vector<float> music;
   if (argc >= 4) {
     music = platform::decode_audio_file(argv[3], kRate, &error);
@@ -222,11 +227,15 @@ int main(int argc, char** argv) {
   for (const Scenario& scenario : scenarios()) {
     for (const bool plain : {false, true}) {
       const std::string path = out + "/" + scenario.name + (plain ? "-plain.wav" : ".wav");
-      ok = write_wav(path, render(scenario.events, scenario.seconds, plain, press, end, nullptr)) && ok;
+      ok = write_wav(path,
+                     render(scenario.events, scenario.seconds, plain, press, end, bright, nullptr)) &&
+           ok;
       std::printf("%s\n", path.c_str());
       if (music.empty()) continue;
       const std::string over = out + "/" + scenario.name + (plain ? "-music-plain.wav" : "-music.wav");
-      ok = write_wav(over, render(scenario.events, scenario.seconds, plain, press, end, &music)) && ok;
+      ok = write_wav(over,
+                     render(scenario.events, scenario.seconds, plain, press, end, bright, &music)) &&
+           ok;
       std::printf("%s\n", over.c_str());
     }
   }

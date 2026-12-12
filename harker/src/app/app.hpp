@@ -199,6 +199,7 @@ class App {
   std::vector<float> music_;
   std::vector<float> key_press_;
   std::vector<float> key_end_;
+  std::vector<float> key_bright_;
 
   // The menu's own sound.
   std::vector<float> chime_;

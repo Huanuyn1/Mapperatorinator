@@ -814,6 +814,10 @@ void test_melody_follows_the_music() {
   CHECK(loud.gain > quiet.gain);
   CHECK(quiet.gain > 0.5f);
   CHECK(loud.gain <= 1.5f);
+  // The style follows the melody too: a line that rises sharpens the key.
+  CHECK(up.bright > down.bright);
+  CHECK(same.bright >= 0.0f);
+  CHECK(same.bright <= 1.0f);
 }
 
 // The key plays the tone it is given: the pitch it is shifted by, and how
@@ -856,6 +860,31 @@ void test_key_sound_follows_the_tone() {
   CHECK(energy(2.0f) > energy(1.0f) * 3.0f);
 }
 
+// The key changes its character with the music: the sharp layer is mixed in
+// when the melody is high, and the key is only its round body when it is
+// low. Without the layer at all the key is the same as it was.
+void test_key_sound_changes_its_style() {
+  const std::vector<float> press = sine(1000.0f, 0.2f, 0.25f);
+  const std::vector<float> end = sine(2000.0f, 0.2f, 0.25f);
+  const std::vector<float> bright = sine(4000.0f, 0.2f, 0.5f);
+  const auto energy = [&](float level, bool with_layer) {
+    KeySound keys(kKeyRate, 2, kGameLanes);
+    set_up(keys, press, end);
+    if (with_layer) keys.set_bright_sample(bright.data(), bright.size());
+    std::vector<float> out(4800 * 2, 0.0f);
+    keys.press(1, 0, KeySound::Tone{0.0f, 1.0f, level});
+    keys.render(out.data(), 4800);
+    float sum = 0.0f;
+    for (const float s : out) sum += s * s;
+    return sum;
+  };
+  // The sharp layer is there, and it is louder when the music asks for it.
+  CHECK(energy(1.0f, true) > energy(0.0f, true) * 1.2f);
+  CHECK(energy(0.0f, true) > 0.0f);
+  // Without the layer the key is the same whatever the music says.
+  CHECK(std::fabs(energy(1.0f, false) - energy(0.0f, false)) < energy(0.0f, false) * 0.01f);
+}
+
 }  // namespace
 
 int main() {
@@ -894,6 +923,7 @@ int main() {
       {"key_sound_is_loud_but_never_clips", test_key_sound_is_loud_but_never_clips},
       {"melody_follows_the_music", test_melody_follows_the_music},
       {"key_sound_follows_the_tone", test_key_sound_follows_the_tone},
+      {"key_sound_changes_its_style", test_key_sound_changes_its_style},
   };
   for (const Test& test : tests) {
     const int before = g_failures;

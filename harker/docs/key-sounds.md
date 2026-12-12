@@ -32,7 +32,7 @@
 | 键还按着又来一次按下 | 忽略：那是轴体抖动 |
 | 长按完成、松开 | 第二声收尾音（80%），更亮 |
 | 长按提前松开 | 无声 |
-| 音乐在动 | 音高跟着旋律走、音量跟着响度走，见下 |
+| 音乐在动 | 音高跟着旋律走、音量跟着响度走、样式在两层之间换，见下 |
 
 所有数字都是 `KeySound` 里的 `constexpr`，改那一处即可。
 
@@ -52,6 +52,7 @@
 | 音高 | 200 Hz–4 kHz（第 9–26 段）的能量重心，和这首歌**自己的音区**比：高出一段就抬 150 音分，最多 ±700 |
 | 音阶 | 抬完落到五声音阶（0/200/400/700/900 音分），所以永远是一个像样的音，不会跑调 |
 | 音量 | 跟着歌曲的响度：安静时 0.7 倍，最响时 1.3 倍 |
+| 样式 | 旋律比音区低 250 音分时是圆厚的一层，高 500 音分时换成清脆的一层（见下） |
 | 迟滞 | 旋律在两级之间晃的时候键声不动，要真的越过去才换音 |
 
 频谱那边记了两样东西（`Spectrum::melody_height` / `melody_home`）：旋律现在多高，
@@ -64,6 +65,24 @@
 量过一段上行旋律（220 → 330 → 440 → 660 Hz），键声的音高是
 −800 → −300 → 0 → +200 → +400 → +700 音分；一段稳定的低音则一直是 0，不动。
 
+### 样式：两层键音换着来
+
+键音有两层：一层**圆厚**（`key-press.wav`，轴体的闷响），一层**清脆**
+（`key-bright.wav`，Cherry MX 青轴的咔哒）。音乐暗的时候用圆的那层，音乐亮起来
+就把清脆的那层换上——**圆的那层同时让位**，所以是真的换了一种声音，而不是同一个
+声音上多叠了点东西。
+
+量过（同一层素材，只改混的比例）：
+
+| 清脆层占比 | 频谱重心 | 起音占比 |
+| --- | --- | --- |
+| 0（圆厚） | 6075 Hz | 2.28 |
+| 0.5 | 6791 Hz | 2.36 |
+| 1（清脆） | 7785 Hz | 2.47 |
+
+「起音占比」是头 20 毫秒的响度除以整声的响度：越大切片越脆。
+
+
 代码在 `src/app/game/melody.*`（`game::Melody`）：每帧读一次频谱，按键时把结果
 交给 `KeySound::press`。
 
@@ -71,21 +90,22 @@
 
 | 文件 | 用途 | 来源 | 许可 |
 | --- | --- | --- | --- |
-| `assets/y2k/sounds/key-press.wav` | 按键音 | Holy Panda + Quaver hit + osu! normal-hitnormal 的混合 | CC BY-NC 4.0 |
+| `assets/y2k/sounds/key-press.wav` | 键音的**圆厚**那一层 | Holy Panda + osu! normal-hitnormal + Cherry MX 青轴声的混合 | CC BY-NC 4.0 |
+| `assets/y2k/sounds/key-bright.wav` | 键音的**清脆**那一层 | Cherry MX 青轴单键声（2.5 kHz 以上） | CC BY 4.0 |
 | `assets/y2k/sounds/key-end.wav` | 长按收尾音 | osu! normal-hitclap + Quaver hitclap + Holy Panda 的混合 | CC BY-NC 4.0 |
 
-> **这两个文件是「不可商用」的。** 混合里有两层是 CC BY-NC 4.0（osu! 和 Quaver 的资源），
-> 混合后的整体同样只能非商业使用、且要署名。许可全文和逐层的署名在
-> `assets/y2k/sounds/LICENSE-key-sounds.txt`。
-> 要能商用，就把其中一层换成许可宽松的录音（CC0 的键盘声之类）。
+> **`key-press.wav` 和 `key-end.wav` 是「不可商用」的。** 混合里有 osu! 和 Quaver 的
+> 资源（CC BY-NC 4.0），混合后的整体同样只能非商业使用、且要署名。许可全文和逐层的
+> 署名在 `assets/y2k/sounds/LICENSE-key-sounds.txt`。`key-bright.wav` 是 CC BY 4.0，
+> 可以商用。要整套都能商用，就把 NC 那两层换成许可宽松的录音（CC0 的键盘声之类）。
 
-两个文件都由 `tools/mix_key_sound.py` 从原始录音混出来：每层转单声道、裁掉起音前的静音
+三个文件都由 `tools/mix_key_sound.py` 从原始录音混出来：每层转单声道、裁掉起音前的静音
 （不裁的话按键声会晚几毫秒）、去掉低频隆隆声、峰值归一、按分贝增益叠加、整体软饱和
 （同样的峰值听起来更响更密）、最后归一到峰值 1.0。
 
 ```sh
 python3 tools/mix_key_sound.py assets/y2k/sounds/key-press.wav \
-  SRC_HOLY_PANDA.wav:0 SRC_QUAVER_HIT.wav:-2 SRC_OSU_HITNORMAL.wav:-5:0:200 \
+  SRC_HOLY_PANDA.wav:0 SRC_OSU_HITNORMAL.wav:-3:0:200 SRC_CHERRY_BLUE.wav:-4 \
   --peak 1.0 --drive 2.2
 ```
 
