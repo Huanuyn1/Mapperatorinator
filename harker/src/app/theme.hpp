@@ -98,11 +98,12 @@ struct Theme {
           {0xff, 0xb4, 0x54, 255},  // amber
           {0xff, 0x5c, 0xd0, 255},  // magenta
       }};
-      // The notes: one colour for all four lanes. Four saturated colours at
-      // once is what the eye reads as cheap; one colour that belongs to the
-      // picture (the sun's amber) reads as part of it. The lanes are told
-      // apart by where they are, not by what colour they are.
-      SDL_Color note = {0xff, 0xb4, 0x54, 255};  // amber
+      // The notes: one colour for all four lanes, and the sunset's own
+      // colours (the sun's three) from the top of a note to the bottom.
+      // Four saturated colours at once is what the eye reads as cheap; one
+      // note that is a piece of the sunset reads as part of the picture.
+      // The lanes are told apart by where they are, not by their colour.
+      SDL_Color note = {0xff, 0x5c, 0xd0, 255};  // magenta, the sun's last colour
       // The judgements, by brightness: the brightest is the best, and MISS is
       // the only one with a colour.
       SDL_Color grade_perfect = {0xff, 0xff, 0xff, 255};

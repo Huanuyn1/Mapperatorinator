@@ -252,18 +252,10 @@ void View::ensure_skin(Paint& paint, const Theme::Color::Vapor& v, const Theme::
     if (surface != nullptr) {
       for (int lane = 0; lane < kGameLanes; ++lane) {
         const int bx = lane * kCell;
-        // All four lanes are the same colour: one saturated colour at a
-        // time is what the eye reads as part of the picture.
-        const SDL_Color base = v.note;
-        // The body: lit at the top, the note's colour in the middle, shaded
-        // at the foot.
-        const SDL_Color lit = towards(base, v.text, 0.3f);
-        const SDL_Color dark = towards(base, v.glass, 0.3f);
-        // The edge is bright, but not white-hot: a note that glares is a
-        // note the player stops looking at.
-        const SDL_Color edge_color = towards(base, v.text, 0.55f);
-        // The glow around the note is the note's own colour, bright.
-        const SDL_Color halo_color = towards(base, v.text, 0.4f);
+        // A note is a piece of the sunset it falls through: the sun's own
+        // colours, top to bottom. Nothing new is invented, and every lane
+        // is the same.
+        const SDL_Color halo_color = towards(v.sun_mid, v.text, 0.2f);
         for (int y = 0; y < kFace; ++y) {
           for (int x = 0; x < kCell; ++x) {
             const float px = static_cast<float>(x) + 0.5f;
@@ -286,15 +278,15 @@ void View::ensure_skin(Paint& paint, const Theme::Color::Vapor& v, const Theme::
               continue;
             }
             const float t = py / static_cast<float>(kFace);
-            // The body: lit at the top, the lane's colour in the middle,
-            // shaded at the foot.
-            const SDL_Color body =
-                t < 0.45f ? towards(lit, base, t / 0.45f) : towards(base, dark, (t - 0.45f) / 0.55f);
+            // The body: the sunset, top to bottom.
+            const SDL_Color body = t < 0.5f ? towards(v.sun_top, v.sun_mid, t / 0.5f)
+                                            : towards(v.sun_mid, v.sun_low, (t - 0.5f) / 0.5f);
             // A rim of light on the edges, most of all along the top.
             const float rim = std::clamp(1.0f + edge / 4.0f, 0.0f, 1.0f);
             // The body is solid, and the edge is laid over it.
             const float body_alpha = coverage;
             const float edge_alpha = coverage * rim * (0.85f - 0.35f * t);
+            const SDL_Color edge_color = towards(body, v.text, 0.55f);
             const float total = edge_alpha + body_alpha * (1.0f - edge_alpha);
             if (total <= 0.0f) {
               SDL_WriteSurfacePixel(surface, bx + x, y, 0, 0, 0, 0);
@@ -664,11 +656,11 @@ void View::draw(Frame& frame) {
     return quad;
   };
   const Hits hits = latest_hits(chart, *state.results, state.song_now, lanes);
-  // Everything that belongs to a note is the note's colour, not the lane's:
+  // Everything that belongs to a note is the sunset's colour, not the lane's:
   // one colour for the four lanes.
   const auto lane_color = [&](int lane) {
     (void)lane;
-    return v.note;
+    return v.sun_low;
   };
   const SongTime newest_age = hits.newest_hit >= 0 ? state.song_now - hits.newest_hit : -1;
 
