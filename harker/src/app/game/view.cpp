@@ -253,8 +253,17 @@ void View::ensure_skin(Paint& paint, const Theme::Color::Vapor& v, const Theme::
       for (int lane = 0; lane < kGameLanes; ++lane) {
         const int bx = lane * kCell;
         const SDL_Color base = v.lane[static_cast<std::size_t>(lane)];
-        const SDL_Color lit = towards(base, v.text, 0.5f);
-        const SDL_Color dark = towards(base, v.glass, 0.38f);
+        // The body of a note is the lane's colour pulled well into the night
+        // of the road: a slab of dark glass that catches the light on its
+        // edges, not a sticker of neon on top of the picture.
+        const SDL_Color body = towards(base, v.glass, 0.55f);
+        const SDL_Color lit = towards(body, v.text, 0.22f);
+        const SDL_Color dark = towards(body, v.glass, 0.5f);
+        // The edge keeps the lane's own colour, so that the four lanes are
+        // still told apart at a glance.
+        const SDL_Color edge_color = towards(base, v.text, 0.45f);
+        // The glow around the note is the lane's colour, a little brighter.
+        const SDL_Color halo_color = towards(base, v.text, 0.25f);
         for (int y = 0; y < kFace; ++y) {
           for (int x = 0; x < kCell; ++x) {
             const float px = static_cast<float>(x) + 0.5f;
@@ -266,8 +275,8 @@ void View::ensure_skin(Paint& paint, const Theme::Color::Vapor& v, const Theme::
             const float shrunk =
                 rounded_rect_edge(px - kRim, py - kRim, kCell - 2.0f * kRim, kFace - 2.0f * kRim, 0.0f);
             const float glow = std::clamp(1.0f - std::max(shrunk, 0.0f) / kRim, 0.0f, 1.0f);
-            SDL_WriteSurfacePixel(surface, bx + x, kFace + y, lit.r, lit.g, lit.b,
-                                  static_cast<Uint8>(255.0f * glow * glow));
+            SDL_WriteSurfacePixel(surface, bx + x, kFace + y, halo_color.r, halo_color.g,
+                                  halo_color.b, static_cast<Uint8>(255.0f * glow * glow));
             const float coverage = std::clamp(0.5f - edge, 0.0f, 1.0f);
             if (coverage <= 0.0f) {
               SDL_WriteSurfacePixel(surface, bx + x, y, 0, 0, 0, 0);
@@ -276,11 +285,11 @@ void View::ensure_skin(Paint& paint, const Theme::Color::Vapor& v, const Theme::
             const float t = py / static_cast<float>(kFace);
             // The body: lit at the top, the lane's colour in the middle,
             // shaded at the foot.
-            SDL_Color color =
-                t < 0.45f ? towards(lit, base, t / 0.45f) : towards(base, dark, (t - 0.45f) / 0.55f);
+            SDL_Color color = t < 0.45f ? towards(lit, body, t / 0.45f)
+                                        : towards(body, dark, (t - 0.45f) / 0.55f);
             // A rim of light on the edges, most of all along the top.
-            const float rim = std::clamp(1.0f + edge / 3.0f, 0.0f, 1.0f);
-            color = towards(color, v.text, rim * (0.5f - 0.28f * t));
+            const float rim = std::clamp(1.0f + edge / 4.0f, 0.0f, 1.0f);
+            color = towards(color, edge_color, rim * (0.6f - 0.32f * t));
             SDL_WriteSurfacePixel(surface, bx + x, y, color.r, color.g, color.b,
                                   static_cast<Uint8>(255.0f * coverage));
           }
@@ -815,7 +824,7 @@ void View::draw(Frame& frame) {
         shadow.near_y += 9.0f * s;
         append_note_sprite(shadows, lane, shadow, SDL_FColor{0.0f, 0.0f, 0.0f, 0.60f}, true);
         append_note_sprite(halos, lane, expand_note(shape, reach),
-                           SDL_FColor{1.0f, 1.0f, 1.0f, 0.40f * dim}, true);
+                           SDL_FColor{1.0f, 1.0f, 1.0f, 0.26f * dim}, true);
       }
       append_note_sprite(heads, lane, shape, tint, false);
       // A hold wears a bright cap on its head: it is not a tap, it has to be
