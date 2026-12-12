@@ -122,7 +122,6 @@ class View : public Screen {
   std::vector<SDL_Vertex> batch_a_;
   std::vector<SDL_Vertex> batch_b_;
   std::vector<SDL_Vertex> batch_c_;
-  std::vector<SDL_Vertex> batch_d_;
   std::vector<SDL_Vertex> batch_e_;
   // The notes, as one atlas of four faces and four halos; the judgement
   // line's glow; the burst of a hit; the sun; the vignette; the scanlines.
