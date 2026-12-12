@@ -35,11 +35,16 @@ constexpr SongTime kRing = 220'000;        // the ring around the key opens
 constexpr SongTime kRingSlow = 340'000;    // a second, thinner ring follows it
 constexpr SongTime kSparks = 380'000;      // the sparks fly and fade
 
-// The key of a lane: a patch of the road around the judgement line. These
-// are how far it reaches above and below the line, in pixels, and how far it
-// stays from the edges of its lane.
-constexpr float kKeyAbove = 60.0f;
-constexpr float kKeyBelow = 40.0f;
+// The key of a lane: a patch of the road around the judgement line. How far
+// it reaches above and below the line follows the size of the notes, so that
+// the judgement grows with the picture. These are shares of the note's
+// height.
+constexpr float kKeyAboveRatio = 1.15f;
+constexpr float kKeyBelowRatio = 0.77f;
+// The judgement line itself: its half thickness and the height of its glow,
+// also shares of the note's height.
+constexpr float kLineHalfRatio = 0.029f;
+constexpr float kLineGlowRatio = 0.154f;
 constexpr float kKeyInset = 8.0f;
 constexpr SongTime kComboPunch = 80'000;   // the combo number is knocked, and comes back
 constexpr SongTime kWord = 450'000;        // how long the word of a judgement stays
@@ -221,35 +226,24 @@ void View::ensure_skin(Paint& paint, const Theme::Color::Vapor& v, const Theme::
                        int canvas_height) {
   if (note_atlas_ != nullptr) return;
 
-  // The notes: four columns side by side, one per lane, and two rows. Above,
-  // the face: a hologram, not a block. A shell of light with a second shell
-  // floating inside it, a wash of colour between the two that the road
-  // shows through, and the fine lines of a hologram across it all. The
-  // corners are square: the shape is a hard-edged slab of light, not a
-  // pebble. Below, the halo: the colour of the lane, brightest under the
-  // face and gone at the rim. Four times the size they are drawn at, so that
-  // the detail survives the perspective; baked once, so a note is one
-  // textured quad.
+  // The notes: four columns side by one per lane, and two rows. Above, the
+  // face: a solid block of the lane's colour, square corners, lit along its
+  // top and shaded at its foot, with a rim of light on its edges. Below,
+  // the halo: the colour of the lane, brightest under the face and gone at
+  // the rim. Four times the size they are drawn at, so that the detail
+  // survives the perspective; baked once, so a note is one textured quad.
   {
     constexpr int kCell = 256;
     constexpr int kFace = 84;
     constexpr float kRadius = 0.0f;
-    constexpr float kRim = 18.0f;         // how far the glow reaches
-    constexpr float kShell = 8.0f;        // the outer shell's thickness
-    constexpr float kInnerInset = 20.0f;  // the inner shell's inset, sideways
-    constexpr float kInnerInsetY = 13.0f; // and up and down
-    constexpr float kInnerLift = 14.0f;   // and how far it floats above
-    constexpr float kInnerShell = 6.0f;
+    constexpr float kRim = 18.0f;  // how far inside its cell the halo's face sits: the glow's reach
     SDL_Surface* surface = SDL_CreateSurface(kCell * kGameLanes, kFace * 2, SDL_PIXELFORMAT_RGBA32);
     if (surface != nullptr) {
       for (int lane = 0; lane < kGameLanes; ++lane) {
         const int bx = lane * kCell;
         const SDL_Color base = v.lane[static_cast<std::size_t>(lane)];
-        const SDL_Color lit = towards(base, v.text, 0.18f);
-        const SDL_Color edge_color = towards(base, v.text, 0.88f);
-        // The second shell is a shade off the first, the way a hologram's
-        // fringes are a shade off its light.
-        const SDL_Color inner_color = towards(towards(base, v.text, 0.5f), v.halo, 0.25f);
+        const SDL_Color lit = towards(base, v.text, 0.5f);
+        const SDL_Color dark = towards(base, v.glass, 0.38f);
         for (int y = 0; y < kFace; ++y) {
           for (int x = 0; x < kCell; ++x) {
             const float px = static_cast<float>(x) + 0.5f;
@@ -263,49 +257,21 @@ void View::ensure_skin(Paint& paint, const Theme::Color::Vapor& v, const Theme::
             const float glow = std::clamp(1.0f - std::max(shrunk, 0.0f) / kRim, 0.0f, 1.0f);
             SDL_WriteSurfacePixel(surface, bx + x, kFace + y, lit.r, lit.g, lit.b,
                                   static_cast<Uint8>(255.0f * glow * glow));
-
-            // The face, layered the way light is: the wash first, then the
-            // second shell, then the lit edge over both.
+            const float coverage = std::clamp(0.5f - edge, 0.0f, 1.0f);
+            if (coverage <= 0.0f) {
+              SDL_WriteSurfacePixel(surface, bx + x, y, 0, 0, 0, 0);
+              continue;
+            }
             const float t = py / static_cast<float>(kFace);
-            const float inside = std::clamp(-edge / 2.5f, 0.0f, 1.0f);
-            // The fine lines across a hologram.
-            const float scan = 0.84f + 0.16f * std::sin(py * 0.58f);
-            // The second shell: the same shape, smaller, floating above the
-            // first, so that the two read as two planes.
-            const float inner_edge =
-                rounded_rect_edge(px, py + kInnerLift, kCell - 2.0f * kInnerInset,
-                                  kFace - 2.0f * kInnerInsetY, 0.0f);
-            const float inner_shell =
-                std::clamp(1.0f - std::fabs(inner_edge + kInnerShell * 0.5f) / (kInnerShell * 0.5f),
-                           0.0f, 1.0f);
-            const float inner_inside = std::clamp(-inner_edge / 2.5f, 0.0f, 1.0f);
-            // The shell of the outer shape, on its boundary. The square of
-            // the profile keeps the edge hard.
-            const float shell =
-                std::clamp(1.0f - std::fabs(edge + kShell * 0.5f) / (kShell * 0.5f), 0.0f, 1.0f);
-            const float hard_shell = shell * shell;
-
-            SDL_Color color{0, 0, 0, 0};
-            float alpha = 0.0f;
-            const auto over = [&](const SDL_Color& c, float a) {
-              if (a <= 0.0f) return;
-              const float kept = alpha * (1.0f - a);
-              const float total = a + kept;
-              color.r = static_cast<Uint8>((c.r * a + color.r * kept) / total);
-              color.g = static_cast<Uint8>((c.g * a + color.g * kept) / total);
-              color.b = static_cast<Uint8>((c.b * a + color.b * kept) / total);
-              alpha = total;
-            };
-            // The wash: barely there, and the road shows through it. It is
-            // brightest at the top, where the projection is lit.
-            over(lit, inside * (0.34f - 0.24f * t) * scan);
-            // The second shell and the plane it floats over.
-            over(inner_color, inner_inside * 0.09f);
-            over(inner_color, inner_shell * inner_shell * 0.95f);
-            // The lit edge: brightest along the top, where the light is.
-            over(edge_color, hard_shell * (0.95f - 0.42f * t));
+            // The body: lit at the top, the lane's colour in the middle,
+            // shaded at the foot.
+            SDL_Color color =
+                t < 0.45f ? towards(lit, base, t / 0.45f) : towards(base, dark, (t - 0.45f) / 0.55f);
+            // A rim of light on the edges, most of all along the top.
+            const float rim = std::clamp(1.0f + edge / 3.0f, 0.0f, 1.0f);
+            color = towards(color, v.text, rim * (0.5f - 0.28f * t));
             SDL_WriteSurfacePixel(surface, bx + x, y, color.r, color.g, color.b,
-                                  static_cast<Uint8>(255.0f * alpha));
+                                  static_cast<Uint8>(255.0f * coverage));
           }
         }
       }
@@ -615,8 +581,8 @@ void View::draw(Frame& frame) {
   // the road around the judgement line, in perspective above it and flat
   // below. `grow` scales it about its middle, which is what a ring does when
   // it opens.
-  const float key_top = g.judge_y - kKeyAbove;
-  const float key_bottom = std::min(g.judge_y + kKeyBelow, height);
+  const float key_top = g.judge_y - g.note_height * kKeyAboveRatio;
+  const float key_bottom = std::min(g.judge_y + g.note_height * kKeyBelowRatio, height);
   const float key_depth = road.camera * (g.judge_y - key_top) / (key_top - road.vanish_y);
   const auto key_patch = [&](int lane, float grow, geometry::Vec2* corners) {
     const float x0 = field.lane_x(lane) + kKeyInset;
@@ -894,7 +860,8 @@ void View::draw(Frame& frame) {
       Paint::append_quad(keys, corners[0], corners[1], corners[2], corners[3], with_alpha(color, 0.03f),
                          with_alpha(color, 0.10f));
       append_outline(keys, corners, down ? 2.0f : 1.5f, with_alpha(color, down ? 0.95f : 0.55f));
-      Paint::append_line(keys, {x0, g.judge_y}, {x1, g.judge_y}, 3.0f, with_alpha(bright, 0.9f));
+      Paint::append_line(keys, {x0, g.judge_y}, {x1, g.judge_y}, g.note_height * kLineHalfRatio * 2.0f,
+                         with_alpha(bright, 0.9f));
       if (solid > 0.0f) {
         // Solid: the whole patch in the lane's colour, brightest at the line.
         Paint::append_quad(keys, corners[0], corners[1], {x1, g.judge_y}, {x0, g.judge_y},
@@ -916,18 +883,20 @@ void View::draw(Frame& frame) {
     paint.set_blend(Paint::Blend::Alpha);
 
     // The judgement line: its glow, and the line itself, mint at one end,
-    // white in the middle, amber at the other.
+    // white in the middle, amber at the other. Both grow with the notes.
     if (judge_tex_ != nullptr) {
-      paint.texture(judge_tex_, SDL_FRect{field.field_x() - 10.0f, g.judge_y - 8.0f,
-                                          field.field_width() + 20.0f, 16.0f});
+      const float glow = g.note_height * kLineGlowRatio;
+      paint.texture(judge_tex_, SDL_FRect{field.field_x() - 10.0f, g.judge_y - glow / 2.0f,
+                                          field.field_width() + 20.0f, glow});
     }
     auto& line = batch_a_;
     line.clear();
     const float x0 = field.field_x() - 10.0f;
     const float x1 = field.field_x() + field.field_width() + 10.0f;
     const float xm = (x0 + x1) / 2.0f;
-    const float y0 = g.judge_y - 1.5f;
-    const float y1 = g.judge_y + 1.5f;
+    const float half = g.note_height * kLineHalfRatio;
+    const float y0 = g.judge_y - half;
+    const float y1 = g.judge_y + half;
     line.insert(line.end(), {vertex(x0, y0, v.rail_left), vertex(xm, y0, v.text), vertex(xm, y1, v.text),
                              vertex(x0, y0, v.rail_left), vertex(xm, y1, v.text), vertex(x0, y1, v.rail_left),
                              vertex(xm, y0, v.text), vertex(x1, y0, v.rail_right), vertex(x1, y1, v.rail_right),

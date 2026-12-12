@@ -152,9 +152,9 @@ struct Theme {
       // How long a note is on the field at scroll speed 1. A note further away
       // than this is not drawn.
       SongTime draw_ahead = 1'000'000;
-      // A note: a rounded bar this high, this far in from the edges of its
-      // lane, The body of a hold is narrower.
-      float note_height = 52.0f;
+      // A note: a square-cornered bar this high, this far in from the edges
+      // of its lane, The body of a hold is narrower.
+      float note_height = 64.0f;
       float note_inset = 6.0f;
       float hold_inset = 30.0f;
       // How far past the judgement line a note is still drawn, fading out.
