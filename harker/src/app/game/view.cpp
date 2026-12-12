@@ -252,17 +252,18 @@ void View::ensure_skin(Paint& paint, const Theme::Color::Vapor& v, const Theme::
     if (surface != nullptr) {
       for (int lane = 0; lane < kGameLanes; ++lane) {
         const int bx = lane * kCell;
-        const SDL_Color base = v.lane[static_cast<std::size_t>(lane)];
-        // The body of a note is the lane's colour, half see-through, so that
-        // the road shows through it. The light of the note is all in its
-        // edges and in the glow around it.
-        const SDL_Color lit = towards(base, v.text, 0.25f);
-        const SDL_Color dark = towards(base, v.glass, 0.25f);
+        // All four lanes are the same colour: one saturated colour at a
+        // time is what the eye reads as part of the picture.
+        const SDL_Color base = v.note;
+        // The body: lit at the top, the note's colour in the middle, shaded
+        // at the foot.
+        const SDL_Color lit = towards(base, v.text, 0.3f);
+        const SDL_Color dark = towards(base, v.glass, 0.3f);
         // The edge is bright, but not white-hot: a note that glares is a
         // note the player stops looking at.
-        const SDL_Color edge_color = towards(base, v.text, 0.6f);
-        // The glow around the note is the lane's own colour, bright.
-        const SDL_Color halo_color = towards(base, v.text, 0.45f);
+        const SDL_Color edge_color = towards(base, v.text, 0.55f);
+        // The glow around the note is the note's own colour, bright.
+        const SDL_Color halo_color = towards(base, v.text, 0.4f);
         for (int y = 0; y < kFace; ++y) {
           for (int x = 0; x < kCell; ++x) {
             const float px = static_cast<float>(x) + 0.5f;
@@ -291,11 +292,9 @@ void View::ensure_skin(Paint& paint, const Theme::Color::Vapor& v, const Theme::
                 t < 0.45f ? towards(lit, base, t / 0.45f) : towards(base, dark, (t - 0.45f) / 0.55f);
             // A rim of light on the edges, most of all along the top.
             const float rim = std::clamp(1.0f + edge / 4.0f, 0.0f, 1.0f);
-            // The body is see-through and the edge is not: the edge is laid
-            // over the body, so the road shows through the middle of a note
-            // and not through its frame.
-            const float body_alpha = coverage * (0.52f - 0.24f * t);
-            const float edge_alpha = coverage * rim * (0.82f - 0.36f * t);
+            // The body is solid, and the edge is laid over it.
+            const float body_alpha = coverage;
+            const float edge_alpha = coverage * rim * (0.85f - 0.35f * t);
             const float total = edge_alpha + body_alpha * (1.0f - edge_alpha);
             if (total <= 0.0f) {
               SDL_WriteSurfacePixel(surface, bx + x, y, 0, 0, 0, 0);
@@ -665,8 +664,11 @@ void View::draw(Frame& frame) {
     return quad;
   };
   const Hits hits = latest_hits(chart, *state.results, state.song_now, lanes);
+  // Everything that belongs to a note is the note's colour, not the lane's:
+  // one colour for the four lanes.
   const auto lane_color = [&](int lane) {
-    return v.lane[static_cast<std::size_t>(lane) % v.lane.size()];
+    (void)lane;
+    return v.note;
   };
   const SongTime newest_age = hits.newest_hit >= 0 ? state.song_now - hits.newest_hit : -1;
 
