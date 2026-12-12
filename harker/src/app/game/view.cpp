@@ -163,18 +163,28 @@ void append_outline(std::vector<SDL_Vertex>& out, const geometry::Vec2* corners,
   }
 }
 
-// A note on the road: where it is and how big it is. It is a plain
-// rectangle: the road narrows, the note does not.
+// A note on the road: its far edge and its near edge, each with its own
+// width. A note lies on the road, so its far edge is further away: it is
+// narrower, and it leans towards the vanishing point with the lanes.
 struct NoteQuad {
-  float x = 0.0f;
-  float y = 0.0f;
-  float w = 0.0f;
-  float h = 0.0f;
+  float far_x = 0.0f;
+  float far_w = 0.0f;
+  float far_y = 0.0f;
+  float near_x = 0.0f;
+  float near_w = 0.0f;
+  float near_y = 0.0f;
 };
 
 // The same note with every edge moved out by `reach`: the glow around it.
 NoteQuad expand_note(const NoteQuad& note, float reach) {
-  return NoteQuad{note.x - reach, note.y - reach, note.w + 2.0f * reach, note.h + 2.0f * reach};
+  NoteQuad out;
+  out.far_x = note.far_x - reach;
+  out.far_w = note.far_w + 2.0f * reach;
+  out.far_y = note.far_y - reach;
+  out.near_x = note.near_x - reach;
+  out.near_w = note.near_w + 2.0f * reach;
+  out.near_y = note.near_y + reach;
+  return out;
 }
 
 // One note as a textured quad cut from the atlas: lane `lane`'s block, tinted
@@ -187,12 +197,13 @@ void append_note_sprite(std::vector<SDL_Vertex>& out, int lane, const NoteQuad& 
   const float u1 = static_cast<float>(lane + 1) / static_cast<float>(kGameLanes);
   const float v0 = halo ? 0.5f : 0.0f;
   const float v1 = halo ? 1.0f : 0.5f;
-  const float x1 = note.x + note.w;
-  const float y1 = note.y + note.h;
   const SDL_Vertex quad[6] = {
-      {{note.x, note.y}, tint, {u0, v0}},   {{x1, note.y}, tint, {u1, v0}},
-      {{x1, y1}, tint, {u1, v1}},           {{note.x, note.y}, tint, {u0, v0}},
-      {{x1, y1}, tint, {u1, v1}},           {{note.x, y1}, tint, {u0, v1}},
+      {{note.far_x, note.far_y}, tint, {u0, v0}},
+      {{note.far_x + note.far_w, note.far_y}, tint, {u1, v0}},
+      {{note.near_x + note.near_w, note.near_y}, tint, {u1, v1}},
+      {{note.far_x, note.far_y}, tint, {u0, v0}},
+      {{note.near_x + note.near_w, note.near_y}, tint, {u1, v1}},
+      {{note.near_x, note.near_y}, tint, {u0, v1}},
   };
   out.insert(out.end(), quad, quad + 6);
 }
@@ -577,6 +588,18 @@ void View::draw(Frame& frame) {
   const auto y_at = [&](float depth) { return depth >= 0.0f ? road.y_of(depth) : g.judge_y - depth; };
   const auto x_at = [&](float x, float depth) { return depth >= 0.0f ? road.x_of(x, depth) : x; };
   const auto scale_at = [&](float depth) { return depth >= 0.0f ? road.scale_at(depth) : 1.0f; };
+  // The depth of a point on the screen: the other way round from `y_at`.
+  // The screen's y grows downwards, so a point **above** the judgement line
+  // (a smaller y) is further away and the road narrows there; below the line
+  // the road is the flat columns the input uses.
+  const auto depth_at_y = [&](float y) {
+    if (y >= g.judge_y) return g.judge_y - y;
+    const float span = road.judge_y - road.vanish_y;
+    if (std::fabs(span) < 1e-3f) return 0.0f;
+    const float scale = (y - road.vanish_y) / span;
+    if (scale <= 1e-4f) return 1e6f;
+    return road.camera * (1.0f / scale - 1.0f);
+  };
   // The four corners of a lane's key, from its top left clockwise: a patch of
   // the road around the judgement line, in perspective above it and flat
   // below. `grow` scales it about its middle, which is what a ring does when
@@ -596,6 +619,24 @@ void View::draw(Frame& frame) {
     corners[1] = scaled(x_at(x1, key_depth), key_top);
     corners[2] = scaled(x1, key_bottom);
     corners[3] = scaled(x0, key_bottom);
+  };
+  // A note-shaped quad: a bar of `width` and `height` lying on the road at
+  // (`centre_x`, `centre_y`). Its far edge is further away, so it is
+  // narrower and it leans towards the vanishing point with the lanes.
+  const auto note_quad = [&](float centre_x, float centre_y, float width, float height) {
+    const float top = centre_y - height / 2.0f;
+    const float far_depth = depth_at_y(top);
+    const float near_depth = depth_at_y(top + height);
+    const float far_s = scale_at(far_depth);
+    const float near_s = scale_at(near_depth);
+    NoteQuad quad;
+    quad.far_x = x_at(centre_x, far_depth) - width / 2.0f * far_s;
+    quad.far_w = width * far_s;
+    quad.far_y = top;
+    quad.near_x = x_at(centre_x, near_depth) - width / 2.0f * near_s;
+    quad.near_w = width * near_s;
+    quad.near_y = top + height;
+    return quad;
   };
   const Hits hits = latest_hits(chart, *state.results, state.song_now, lanes);
   const auto lane_color = [&](int lane) {
@@ -757,9 +798,11 @@ void View::draw(Frame& frame) {
       const float s = scale_at(depth);
       const float y = y_at(depth);
       const float h = g.note_height * s;
-      const float w = (g.lane_width - 2.0f * g.note_inset) * s;
-      const float top = y - h / 2.0f;
-      NoteQuad shape{x_at(field.lane_x(lane) + g.note_inset, depth), top, w, h};
+      const float lane_centre = field.lane_x(lane) + g.lane_width / 2.0f;
+      // The note lies on the road: its far edge is further away, so it is
+      // narrower and it leans towards the vanishing point with the lanes.
+      const NoteQuad shape =
+          note_quad(lane_centre, y, g.lane_width - 2.0f * g.note_inset, h);
       // The tint dims the face with distance and greys a miss; the atlas
       // itself carries the lane's colour.
       const float dim = 1.0f - (1.0f - std::min(s, 1.0f)) * 0.4f;
@@ -768,7 +811,8 @@ void View::draw(Frame& frame) {
       if (!dead) {
         const float reach = 14.0f * s;
         NoteQuad shadow = expand_note(shape, reach);
-        shadow.y += 9.0f * s;
+        shadow.far_y += 9.0f * s;
+        shadow.near_y += 9.0f * s;
         append_note_sprite(shadows, lane, shadow, SDL_FColor{0.0f, 0.0f, 0.0f, 0.60f}, true);
         append_note_sprite(halos, lane, expand_note(shape, reach),
                            SDL_FColor{1.0f, 1.0f, 1.0f, 0.40f * dim}, true);
@@ -778,7 +822,7 @@ void View::draw(Frame& frame) {
       // kept pressed. Without it the head reads like an ordinary note and the
       // player taps it, which misses the hold.
       if (note.is_hold()) {
-        ui::rect(holds, shape.x, shape.y + shape.h - h * 0.05f, shape.w,
+        ui::rect(holds, shape.near_x, shape.near_y - h * 0.05f, shape.near_w,
                  std::max(1.5f, h * 0.10f), v.text);
       }
     };
@@ -811,8 +855,7 @@ void View::draw(Frame& frame) {
       const float k = static_cast<float>(age) / static_cast<float>(kPop);
       const float w = (g.lane_width - 2.0f * g.note_inset) * (1.0f + 0.45f * k);
       const float h = g.note_height * (1.0f + 0.9f * k);
-      const NoteQuad pop{field.lane_x(note.lane) + g.lane_width / 2.0f - w / 2.0f,
-                         g.judge_y - h / 2.0f, w, h};
+      const NoteQuad pop = note_quad(field.lane_x(note.lane) + g.lane_width / 2.0f, g.judge_y, w, h);
       append_note_sprite(pops, note.lane, pop,
                          SDL_FColor{1.0f, 1.0f, 1.0f, 0.9f * (1.0f - k) * (1.0f - k)}, false);
     }
