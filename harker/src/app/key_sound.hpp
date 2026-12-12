@@ -58,13 +58,6 @@ class KeySound {
     float bright = 0.0f;
   };
 
-  // A piece of sound to play instead of the key's own: the game hands over
-  // a slice of the music, so that the key sounds like the song.
-  struct Sample {
-    const float* data = nullptr;
-    std::size_t frames = 0;
-  };
-
   // The rules, as numbers.
   static constexpr SongTime kChordWindow = 15'000;  // keys this close together are one chord
   static constexpr SongTime kChordSpan = 45'000;    // and a chord is at most this long
@@ -120,9 +113,6 @@ class KeySound {
   // The same, with the tone of the music at that moment: the key follows
   // the melody's pitch and the song's loudness.
   void press(int lane, SongTime at, Tone tone) noexcept;
-  // The same, with a piece of the music to play instead of the key's own
-  // sound: the key plays the song.
-  void press(int lane, SongTime at, Tone tone, Sample sample) noexcept;
   // The key came up at `at`. `completed` says whether a hold was carried to
   // its end.
   void release(int lane, bool completed, SongTime at) noexcept;
@@ -151,9 +141,6 @@ class KeySound {
     Kind kind = Kind::Press;
     float gain = 1.0f;
     float cents = 0.0f;
-    // The sound to play: a slice of the music, or one of the key's own.
-    const float* data = nullptr;
-    std::size_t frames = 0;
   };
   struct Voice {
     const float* data = nullptr;
@@ -170,13 +157,6 @@ class KeySound {
   float lane_cents(int lane) const;
   void push(const Trigger& trigger) noexcept;
 
- public:
-  // The piece of the music that a press at `at` plays: `length` frames from
-  // that point on. Empty when the song has not reached it yet.
-  static Sample sample_at(const float* music, std::size_t frames, int sample_rate, SongTime at,
-                           std::size_t length) noexcept;
-
- private:
 
   int sample_rate_;
   int channels_;

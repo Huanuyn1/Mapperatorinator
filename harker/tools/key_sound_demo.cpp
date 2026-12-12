@@ -37,10 +37,6 @@ constexpr float kKeyVolume = 0.7f;
 // at 0.2 s, and the music begins with it.
 constexpr double kMusicStart = 0.2;
 
-// How long the piece of music a key plays is: the same as the key's own
-// sound, so that the two feel the same length.
-constexpr std::size_t kSamplerFrames = 4320;  // 90 ms
-
 // Something a key does, `at` seconds into the file.
 struct Event {
   double at;
@@ -136,14 +132,7 @@ std::vector<float> render(const std::vector<Event>& events, double seconds, bool
       const Event& e = events[next++];
       const SongTime at = static_cast<SongTime>(e.at * 1e6);
       if (e.down) {
-        // The key plays the music: a piece of it from this moment on. The
-        // music of the file starts at `kMusicStart`, so the song's time is
-        // that much behind the file's.
-        const SongTime song_now = static_cast<SongTime>((e.at - kMusicStart) * 1e6);
-        const KeySound::Sample sample =
-            KeySound::sample_at(music != nullptr ? music->data() : nullptr,
-                                music != nullptr ? music->size() : 0, kRate, song_now, kSamplerFrames);
-        keys.press(e.lane, at, melody.tone(), sample);
+        keys.press(e.lane, at, melody.tone());
       } else {
         keys.release(e.lane, e.completed, at, melody.tone());
       }

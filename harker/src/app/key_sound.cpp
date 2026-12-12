@@ -75,32 +75,13 @@ void KeySound::push(const Trigger& trigger) noexcept {
   if (!triggers_.try_push(trigger)) dropped_.fetch_add(1, std::memory_order_relaxed);
 }
 
-KeySound::Sample KeySound::sample_at(const float* music, std::size_t frames, int sample_rate,
-                                      SongTime at, std::size_t length) noexcept {
-  Sample sample;
-  if (music == nullptr || frames == 0 || sample_rate <= 0 || at <= 0 || length < 2) return sample;
-  const double position = static_cast<double>(at) * static_cast<double>(sample_rate) / 1e6;
-  if (position >= static_cast<double>(frames) - 1.0) return sample;
-  const std::size_t start = static_cast<std::size_t>(position);
-  const std::size_t count = std::min(length, frames - start);
-  // A piece of silence is no piece of music: the key keeps its own sound.
-  float loudest = 0.0f;
-  for (std::size_t i = 0; i < count; ++i) loudest = std::max(loudest, std::fabs(music[start + i]));
-  if (loudest < 0.002f) return sample;
-  sample.data = music + start;
-  sample.frames = count;
-  return sample;
-}
-
 void KeySound::press(int lane, SongTime at) noexcept { press(lane, at, Tone{}); }
 
-void KeySound::press(int lane, SongTime at, Tone tone) noexcept { press(lane, at, tone, Sample{}); }
-
-void KeySound::press(int lane, SongTime at, Tone tone, Sample sample) noexcept {
+void KeySound::press(int lane, SongTime at, Tone tone) noexcept {
   if (lane < 0 || lane >= lanes_) return;
   const std::size_t l = static_cast<std::size_t>(lane);
   if (plain_) {
-    push(Trigger{static_cast<std::int8_t>(lane), Kind::Press, 1.0f, 0.0f, press_, press_frames_});
+    push(Trigger{static_cast<std::int8_t>(lane), Kind::Press, 1.0f, 0.0f});
     return;
   }
   // A key that is already down cannot go down again: that is the switch
@@ -123,19 +104,14 @@ void KeySound::press(int lane, SongTime at, Tone tone, Sample sample) noexcept {
   const float cents =
       lane_cents(lane) + (alternate_[l] ? kAlternateCents : -kAlternateCents) + tone.cents;
   alternate_[l] = !alternate_[l];
-  // The body of the key: a piece of the music, if there is one to play,
-  // and the key's own sound otherwise.
-  const bool has_sample = sample.data != nullptr && sample.frames > 1;
   // The sharp layer that takes the body's place when the music asks for it:
   // the key changes its character with the song.
   const float bright = std::clamp(tone.bright, 0.0f, 1.0f);
   const bool has_bright = bright > 0.0f && bright_ != nullptr && bright_frames_ > 1;
   push(Trigger{static_cast<std::int8_t>(lane), Kind::Press,
-               gain * (has_bright ? 1.0f - kBrightFade * bright : 1.0f), cents,
-               has_sample ? sample.data : press_, has_sample ? sample.frames : press_frames_});
+               gain * (has_bright ? 1.0f - kBrightFade * bright : 1.0f), cents});
   if (has_bright) {
-    push(Trigger{static_cast<std::int8_t>(lane), Kind::Bright, gain * bright * kBrightGain, cents,
-                 bright_, bright_frames_});
+    push(Trigger{static_cast<std::int8_t>(lane), Kind::Bright, gain * bright * kBrightGain, cents});
   }
 }
 
@@ -148,8 +124,7 @@ void KeySound::release(int lane, bool completed, SongTime at, Tone tone) noexcep
   if (lane < 0 || lane >= lanes_) return;
   down_[static_cast<std::size_t>(lane)] = false;
   if (completed && !plain_) {
-    push(Trigger{static_cast<std::int8_t>(lane), Kind::End, kEndGain * tone.gain, tone.cents, end_,
-                 end_frames_});
+    push(Trigger{static_cast<std::int8_t>(lane), Kind::End, kEndGain * tone.gain, tone.cents});
   }
 }
 
@@ -163,8 +138,10 @@ void KeySound::render(float* out, std::size_t frames) noexcept {
         if (v.active && v.lane == t.lane && v.fade <= 0.0f) v.fade = 1.0f;
       }
     }
-    const float* data = t.data;
-    const std::size_t count = t.frames;
+    const bool end = t.kind == Kind::End;
+    const bool bright = t.kind == Kind::Bright;
+    const float* data = end ? end_ : (bright ? bright_ : press_);
+    const std::size_t count = end ? end_frames_ : (bright ? bright_frames_ : press_frames_);
     if (data == nullptr || count < 2) continue;
     Voice* voice = nullptr;
     for (Voice& v : voices_) {
