@@ -3,7 +3,7 @@ key-press.wav and key-end.wav
   tools/mix_key_sound.py: every layer was mixed to mono, its leading silence
   was cut, its peak was brought to 1, the layers were added at their gains,
   the sum was high-passed at 60 Hz, trimmed to 180 ms with a 30 ms fade,
-  saturated, and brought to a peak of 0.9.
+  saturated, and brought to a peak of 1.0.
 
   The layers of key-press.wav:
     Holy Panda switch          0 dB

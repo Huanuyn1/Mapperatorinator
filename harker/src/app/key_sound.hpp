@@ -52,10 +52,10 @@ class KeySound {
   static constexpr float kAlternateCents = 6.0f;    // the same key twice in a row differs by this much
   static constexpr float kCutSeconds = 0.004f;      // how fast a sound that is cut fades
   // How much louder than its file the key sound is mixed. The file peaks at
-  // 0.9; at the default volumes one key comes out at three quarters of full
-  // scale, and at full key volume the limiter keeps it just under full scale.
-  // That is the point: it has to be heard over the music.
-  static constexpr float kMakeup = 1.5f;
+  // 1.0; the makeup pushes it past the knee of the limiter, so that one key
+  // comes out as loud as it can be. That is the point: it has to be heard
+  // over the music, which is mixed at the same time.
+  static constexpr float kMakeup = 1.8f;
   // The limiter leaves a sum below this alone and bends anything above it
   // towards 1. It sits high enough that one key is not touched at the
   // default volumes, and only chords and keys over loud music are.

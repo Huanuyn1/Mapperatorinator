@@ -21,7 +21,7 @@
 | `wallpapers/y2k-glossy/` | Y2K 光泽风桌面截图 | 随 khidki-2004 分发 | MIT |
 | `wallpapers/win98-desktop/` | Win98 桌面背景（day / sunset / sunrise / night / 山景） | 随 win98-site-kit 分发 | MIT |
 | `sounds/win98/` | Win98 系统音效（开机、叮、错误、回收站……） | [MCPlayer2015/all-windows-sounds](https://github.com/MCPlayer2015/all-windows-sounds) | 微软版权，见下 |
-| `sounds/key-press.wav` | 打歌按键音：Holy Panda 轴体声 + Quaver 打击音 + osu! 打击音的混合（去静音、去隆隆声、饱和、峰值 0.9） | [tplai/kbsim](https://github.com/tplai/kbsim)（经 [devalade/klacky](https://github.com/devalade/klacky)）、[Quaver/Quaver.Resources](https://github.com/Quaver/Quaver.Resources)、[ppy/osu-resources](https://github.com/ppy/osu-resources) | CC BY-NC 4.0（含 NC 层），见 `sounds/LICENSE-key-sounds.txt` |
+| `sounds/key-press.wav` | 打歌按键音：Holy Panda 轴体声 + Quaver 打击音 + osu! 打击音的混合（去静音、去隆隆声、饱和、峰值 1.0） | [tplai/kbsim](https://github.com/tplai/kbsim)（经 [devalade/klacky](https://github.com/devalade/klacky)）、[Quaver/Quaver.Resources](https://github.com/Quaver/Quaver.Resources)、[ppy/osu-resources](https://github.com/ppy/osu-resources) | CC BY-NC 4.0（含 NC 层），见 `sounds/LICENSE-key-sounds.txt` |
 | `sounds/key-end.wav` | 长按完成时的收尾音：osu! 拍手 + Quaver 拍手 + Holy Panda 轴体声的混合 | 同上 | CC BY-NC 4.0（含 NC 层），见 `sounds/LICENSE-key-sounds.txt` |
 
 
