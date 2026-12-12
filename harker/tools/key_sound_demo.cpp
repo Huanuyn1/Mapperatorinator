@@ -1,10 +1,12 @@
 // Renders what the keys sound like, without a song: a few short WAV files to
 // listen to. Each is rendered twice, with the rules and without them, so the
-// two can be compared by ear.
+// two can be compared by ear. With a music file, each is also rendered over
+// that music at the default volumes, which is the only way to hear whether
+// the keys are loud enough.
 //
-//   key_sound_demo OUTDIR [ASSETS_DIR]
+//   key_sound_demo OUTDIR [ASSETS_DIR [MUSIC.wav]]
 //
-// ASSETS_DIR is where key-press.wav and key-hit.wav are (default: assets/y2k).
+// ASSETS_DIR is where key-press.wav and key-end.wav are (default: assets/y2k).
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -25,12 +27,15 @@ constexpr int kRate = 48000;
 constexpr int kChannels = 2;
 constexpr std::size_t kBlock = 64;
 
+// The volumes the game starts with (config.hpp): master 80, keys 70.
+constexpr float kMaster = 0.8f;
+constexpr float kKeyVolume = 0.7f;
+
 // Something a key does, `at` seconds into the file.
 struct Event {
   double at;
   int lane;
   bool down;
-  bool on_note;
   bool completed;
 };
 
@@ -75,15 +80,32 @@ bool write_wav(const std::string& path, const std::vector<float>& samples) {
 }
 
 // Plays `events` over `seconds` the way the game does: the game thread acts,
-// then the audio thread renders a block.
+// then the audio thread renders a block. With `music`, the keys play over it
+// at the default volumes and the sum goes through the limiter, as in the game.
 std::vector<float> render(const std::vector<Event>& events, double seconds, bool plain,
-                          const std::vector<float>& press, const std::vector<float>& hit) {
+                          const std::vector<float>& press, const std::vector<float>& end,
+                          const std::vector<float>* music) {
   KeySound keys(kRate, kChannels, kGameLanes);
   keys.set_press_sample(press.data(), press.size());
-  keys.set_hit_sample(hit.data(), hit.size());
+  keys.set_end_sample(end.data(), end.size());
   keys.set_plain(plain);
   const std::size_t frames = static_cast<std::size_t>(seconds * kRate);
   std::vector<float> out(frames * kChannels, 0.0f);
+  const bool over_music = music != nullptr && !music->empty();
+  if (over_music) {
+    keys.set_master_gain(kMaster);
+    keys.set_gain(kKeyVolume);
+    // The music starts with the first key, like a song that begins on its
+    // first note. The game's mixer plays it in the middle, at the master
+    // volume; the keys of the demo alone are at full volume.
+    const std::size_t start = static_cast<std::size_t>(0.2 * kRate);
+    for (std::size_t i = 0; i < frames; ++i) {
+      const std::size_t at = start + i;
+      const float s = at < music->size() ? (*music)[at] * kMaster : 0.0f;
+      out[i * kChannels] = s;
+      out[i * kChannels + 1] = s;
+    }
+  }
   std::size_t next = 0;
   for (std::size_t frame = 0; frame < frames; frame += kBlock) {
     const double until = static_cast<double>(frame + kBlock) / kRate;
@@ -91,21 +113,22 @@ std::vector<float> render(const std::vector<Event>& events, double seconds, bool
       const Event& e = events[next++];
       const SongTime at = static_cast<SongTime>(e.at * 1e6);
       if (e.down) {
-        keys.press(e.lane, e.on_note, at);
+        keys.press(e.lane, at);
       } else {
         keys.release(e.lane, e.completed, at);
       }
     }
     keys.render(out.data() + frame * kChannels, std::min(kBlock, frames - frame));
   }
+  if (over_music) KeySound::limit(out.data(), out.size());
   return out;
 }
 
 // A press, and the release that follows it `held` seconds later. A key that
 // is never let go of cannot go down again, so every press here is a pair.
-void tap(std::vector<Event>& events, double at, int lane, bool on_note, double held = 0.06) {
-  events.push_back({at, lane, true, on_note, false});
-  events.push_back({at + held, lane, false, false, false});
+void tap(std::vector<Event>& events, double at, int lane, double held = 0.06) {
+  events.push_back({at, lane, true, false});
+  events.push_back({at + held, lane, false, false});
 }
 
 std::vector<Scenario> scenarios() {
@@ -113,17 +136,17 @@ std::vector<Scenario> scenarios() {
   // One key at a time, every half second, left to right: the pitch of each lane.
   {
     Scenario single{"single", 2.6, {}};
-    for (int i = 0; i < 4; ++i) tap(single.events, 0.2 + 0.5 * i, i, true);
+    for (int i = 0; i < 4; ++i) tap(single.events, 0.2 + 0.5 * i, i);
     list.push_back(single);
   }
   // Chords: two keys, then three, then four. The keys of a chord land within
   // a frame of each other, a millisecond apart here.
   {
     Scenario chord{"chord", 3.2, {}};
-    tap(chord.events, 0.2, 0, true);
-    tap(chord.events, 0.201, 3, true);
-    for (int i = 0; i < 3; ++i) tap(chord.events, 1.2 + 0.001 * i, i, true);
-    for (int i = 0; i < 4; ++i) tap(chord.events, 2.2 + 0.001 * i, i, true);
+    tap(chord.events, 0.2, 0);
+    tap(chord.events, 0.201, 3);
+    for (int i = 0; i < 3; ++i) tap(chord.events, 1.2 + 0.001 * i, i);
+    for (int i = 0; i < 4; ++i) tap(chord.events, 2.2 + 0.001 * i, i);
     list.push_back(chord);
   }
   // A run faster than the sound is long: thirty-second notes at 160 BPM, 47 ms
@@ -132,25 +155,19 @@ std::vector<Scenario> scenarios() {
   {
     Scenario run{"run", 3.4, {}};
     const double step = 60.0 / 160.0 / 8.0;
-    for (int i = 0; i < 24; ++i) tap(run.events, 0.2 + i * step, 1, true, 0.03);
-    for (int i = 0; i < 24; ++i) tap(run.events, 1.7 + i * step, i % 2 == 0 ? 1 : 2, true, 0.03);
+    for (int i = 0; i < 24; ++i) tap(run.events, 0.2 + i * step, 1, 0.03);
+    for (int i = 0; i < 24; ++i) tap(run.events, 1.7 + i * step, i % 2 == 0 ? 1 : 2, 0.03);
     list.push_back(run);
-  }
-  // Presses that land on a note and presses that hit nothing, in turn.
-  {
-    Scenario mixed{"hit-and-miss", 3.0, {}};
-    for (int i = 0; i < 6; ++i) tap(mixed.events, 0.2 + 0.4 * i, i % 4, i % 2 == 0);
-    list.push_back(mixed);
   }
   // Holds: carried to the end (a sound on release), and let go early (none).
   list.push_back({"hold",
                   3.4,
-                  {{0.2, 1, true, true, false},
-                   {1.2, 1, false, false, true},
-                   {1.7, 2, true, true, false},
-                   {2.0, 2, false, false, false},
-                   {2.5, 3, true, true, false},
-                   {3.2, 3, false, false, true}}});
+                  {{0.2, 1, true, false},
+                   {1.2, 1, false, true},
+                   {1.7, 2, true, false},
+                   {2.0, 2, false, false},
+                   {2.5, 3, true, false},
+                   {3.2, 3, false, true}}});
   return list;
 }
 
@@ -158,7 +175,7 @@ std::vector<Scenario> scenarios() {
 
 int main(int argc, char** argv) {
   if (argc < 2) {
-    std::fprintf(stderr, "usage: key_sound_demo OUTDIR [ASSETS_DIR]\n");
+    std::fprintf(stderr, "usage: key_sound_demo OUTDIR [ASSETS_DIR [MUSIC.wav]]\n");
     return 2;
   }
   const std::string out = argv[1];
@@ -170,18 +187,29 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "key-press.wav: %s; using the built-in click\n", error.c_str());
     press = make_click(kRate);
   }
-  std::vector<float> hit = platform::decode_audio_file(assets + "/sounds/key-hit.wav", kRate, &error);
-  if (hit.empty()) {
-    std::fprintf(stderr, "key-hit.wav: %s; using the built-in tick\n", error.c_str());
-    hit = make_tick(kRate);
+  std::vector<float> end = platform::decode_audio_file(assets + "/sounds/key-end.wav", kRate, &error);
+  if (end.empty()) {
+    std::fprintf(stderr, "key-end.wav: %s; using the built-in tick\n", error.c_str());
+    end = make_tick(kRate);
+  }
+  std::vector<float> music;
+  if (argc >= 4) {
+    music = platform::decode_audio_file(argv[3], kRate, &error);
+    if (music.empty()) {
+      std::fprintf(stderr, "%s: %s; the keys are rendered without music\n", argv[3], error.c_str());
+    }
   }
 
   bool ok = true;
   for (const Scenario& scenario : scenarios()) {
     for (const bool plain : {false, true}) {
       const std::string path = out + "/" + scenario.name + (plain ? "-plain.wav" : ".wav");
-      ok = write_wav(path, render(scenario.events, scenario.seconds, plain, press, hit)) && ok;
+      ok = write_wav(path, render(scenario.events, scenario.seconds, plain, press, end, nullptr)) && ok;
       std::printf("%s\n", path.c_str());
+      if (music.empty()) continue;
+      const std::string over = out + "/" + scenario.name + (plain ? "-music-plain.wav" : "-music.wav");
+      ok = write_wav(over, render(scenario.events, scenario.seconds, plain, press, end, &music)) && ok;
+      std::printf("%s\n", over.c_str());
     }
   }
   return ok ? 0 : 1;

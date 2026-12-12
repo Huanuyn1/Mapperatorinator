@@ -1,25 +1,63 @@
-key-press.wav
-  One key press of a Holy Panda switch, from the `holy-pandas` pack of
-  https://github.com/tplai/kbsim (Copyright (c) Thomas Lai), taken from
-  https://github.com/devalade/klacky (packs/holy-pandas).
-  Changed: trimmed, faded, high-passed and normalised by tools/tune_key_sound.py.
+key-press.wav and key-end.wav
+  Both files are mixes of three public rhythm-game recordings, made with
+  tools/mix_key_sound.py: every layer was mixed to mono, its leading silence
+  was cut, its peak was brought to 1, the layers were added at their gains,
+  the sum was high-passed at 60 Hz, trimmed to 180 ms with a 30 ms fade,
+  saturated, and brought to a peak of 0.9.
 
-  MIT License
+  The layers of key-press.wav:
+    Holy Panda switch          0 dB
+    Quaver hit                -2 dB
+    osu! normal-hitnormal     -5 dB, high-passed at 200 Hz
 
-  Copyright (c) Thomas Lai
+  The layers of key-end.wav:
+    osu! normal-hitclap       -3 dB, high-passed at 250 Hz
+    Quaver hitclap            -3 dB
+    Holy Panda switch         -6 dB
 
-  Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+  Two of the three sources are licensed Attribution-NonCommercial, so the two
+  files as a whole are Attribution-NonCommercial 4.0: harker's key sounds
+  may be used and shared with the credit below, but not for commercial
+  purposes. Replacing one NC layer with a permissively licensed recording
+  (a CC0 keyboard sound, for instance) makes the mix commercially usable
+  again.
 
-  The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
-  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+  osu! normal-hitnormal, osu! normal-hitclap
+    Title:     Gameplay/normal-hitnormal.wav, Gameplay/normal-hitclap.wav
+    Author:   osu! (https://osu.ppy.sh/) and its contributors
+    Source:   https://github.com/ppy/osu-resources
+    Changes:  mixed to mono, leading silence cut, high-pass filtered,
+              gain applied, mixed with the layers above, saturated and
+              normalised.
+    Licence:  Creative Commons Attribution-NonCommercial 4.0 International
+              https://creativecommons.org/licenses/by-nc/4.0/
+    Note:     osu! is a trademark of osu! and its affiliates. This project
+              is not affiliated with or endorsed by osu!.
 
-key-hit.wav
-  One key press of an EG Crystal Purple switch, from the built-in keyboard
-  sound packs of https://github.com/hainguyents13/mechvibes, made by
-  Hai Nguyen.
-  Changed: trimmed, faded, high-passed and normalised by tools/tune_key_sound.py.
+  Quaver hit, Quaver hitclap
+    Title:     SFX/Gameplay/sound-hit.wav, SFX/Gameplay/sound-hitclap.wav
+    Author:   Quaver (https://quaver.io/) and its contributors
+    Source:   https://github.com/Quaver/Quaver.Resources
+    Changes:  mixed to mono, leading silence cut, gain applied, mixed with
+              the layers above, saturated and normalised.
+    Licence:  Creative Commons Attribution-NonCommercial 4.0 International
+              https://creativecommons.org/licenses/by-nc/4.0/
 
-  Licensed under Creative Commons Attribution 4.0 International
-  (https://creativecommons.org/licenses/by/4.0/).
-  Credit: "Keyboard sounds from Mechvibes (https://mechvibes.com)"
+  Holy Panda switch
+    Title:     GENERIC_R0 of the holy-pandas pack
+    Author:   Thomas Lai
+    Source:   https://github.com/tplai/kbsim, taken from
+              https://github.com/devalade/klacky (packs/holy-pandas)
+    Changes:  cut to the single key press, mixed to mono, leading silence
+              cut, gain applied, mixed with the layers above, saturated and
+              normalised.
+    Licence:  MIT License
+
+    Copyright (c) Thomas Lai
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

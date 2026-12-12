@@ -21,7 +21,7 @@
 | `game/view.*` `game/road.hpp` | **打歌画面**；`road.hpp` 是路面的透视 |
 | `game/spectrum.*` | **频谱**：从解码后的音乐算出低/中/高频、响度和 32 个窄频段的强度。不依赖 SDL，测得到 |
 | `game/visualizer.*` | **可视化**：反馈缓冲，画在路的后面；只读 `Spectrum` 和主题 |
-| `key_sound.*` | **按键音效**：按下时的触发规则和混音；只读判定结果，不参与判定。见 `docs/key-sounds.md` |
+| `key_sound.*` | **按键音效**：按下就响的触发规则和混音（不看判定），只有长按收尾那一声读判定结果；不参与判定。见 `docs/key-sounds.md` |
 | `overlay/overlay.*` | **暂停 / 结算浮窗**（叠在打歌画面上） |
 | `app.hpp` `app.cpp` | 程序外壳：配置、谱面、音频、歌曲、判定；把画面交给环境 |
 | `menu_text.hpp` `overlay_text.hpp` `view_text.hpp` | 全部文案，英文和中文各一张表 |

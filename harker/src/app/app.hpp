@@ -95,11 +95,8 @@ class App {
     std::int64_t last_judgement_ns = 0;
     bool has_judgement = false;
     Replay recording;
-    // For the sound of the keys only: what the judge has decided about each
-    // note so far. 0 still to be judged, 1 a hold whose head was hit and
-    // whose tail is not judged yet, 2 over.
-    std::vector<std::uint8_t> note_sound;
-    // The holds in progress, as indices into the chart's notes.
+    // For the sound of the keys only: the holds whose head was hit and whose
+    // tail is not judged yet, as indices into the chart's notes.
     std::vector<std::uint32_t> holds_in_progress;
     // How long inputs waited in the system queue before this process saw them.
     std::uint64_t input_events = 0;
@@ -145,10 +142,9 @@ class App {
   void handle_focus_gained();
   // A lane press or release, on its way to the judge.
   void press(int lane, bool down, SongTime at);
-  // Whether a press on `lane` at `at` lands on a note that is still to be
-  // judged, and whether a release carries a hold to its end. They only
-  // decide how the key sounds; the judge alone decides what was hit.
-  bool lands_on_note(int lane, SongTime at) const;
+  // Whether a release on `lane` at `at` carries a hold to its end. It only
+  // decides whether the key sounds on its way up; the judge alone decides
+  // what was hit.
   bool completes_hold(int lane, SongTime at) const;
 
   // Pauses the song: the audio stops and the picture freezes. The song
@@ -201,7 +197,7 @@ class App {
   // The music and the two key sounds, prepared before the song starts.
   std::vector<float> music_;
   std::vector<float> key_press_;
-  std::vector<float> key_hit_;
+  std::vector<float> key_end_;
 
   // The menu's own sound.
   std::vector<float> chime_;

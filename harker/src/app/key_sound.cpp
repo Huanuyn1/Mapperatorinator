@@ -14,14 +14,14 @@ constexpr float kPanSpread = 0.6f;
 
 constexpr float kMonoDownmix = 0.70710678f;
 
-// The keys are mixed on top of the music, which may already be loud. Below
-// the knee the sum is left alone; above it, it is bent towards 1 instead of
-// being cut off, so that a chord over a loud passage distorts less.
-float soft_clip(float x) {
-  constexpr float kKnee = 0.6f;
+// The limiter's curve: below the knee the sum is left alone; above it, it is
+// bent towards 1 instead of being cut off, so that a chord over a loud
+// passage distorts less.
+float bend(float x) {
   const float size = std::fabs(x);
-  if (size <= kKnee) return x;
-  const float bent = kKnee + (1.0f - kKnee) * std::tanh((size - kKnee) / (1.0f - kKnee));
+  if (size <= KeySound::kKnee) return x;
+  const float room = 1.0f - KeySound::kKnee;
+  const float bent = KeySound::kKnee + room * std::tanh((size - KeySound::kKnee) / room);
   return x < 0.0f ? -bent : bent;
 }
 
@@ -50,12 +50,16 @@ void KeySound::set_press_sample(const float* samples, std::size_t frames) {
   press_frames_ = frames;
 }
 
-void KeySound::set_hit_sample(const float* samples, std::size_t frames) {
-  hit_ = samples;
-  hit_frames_ = frames;
+void KeySound::set_end_sample(const float* samples, std::size_t frames) {
+  end_ = samples;
+  end_frames_ = frames;
 }
 
 void KeySound::set_plain(bool plain) { plain_ = plain; }
+
+void KeySound::limit(float* samples, std::size_t count) noexcept {
+  for (std::size_t i = 0; i < count; ++i) samples[i] = bend(samples[i]);
+}
 
 float KeySound::lane_cents(int lane) const {
   if (lanes_ <= 1) return 0.0f;
@@ -66,7 +70,7 @@ void KeySound::push(const Trigger& trigger) noexcept {
   if (!triggers_.try_push(trigger)) dropped_.fetch_add(1, std::memory_order_relaxed);
 }
 
-void KeySound::press(int lane, bool on_note, SongTime at) noexcept {
+void KeySound::press(int lane, SongTime at) noexcept {
   if (lane < 0 || lane >= lanes_) return;
   const std::size_t l = static_cast<std::size_t>(lane);
   if (plain_) {
@@ -87,15 +91,11 @@ void KeySound::press(int lane, bool on_note, SongTime at) noexcept {
   last_press_at_ = at;
 
   // The keys of a chord are told apart by their pitch and kept from adding
-  // up to more than the first one and a bit.
-  const float together = chord_keys_ == 1 ? 1.0f : kChordGain;
-  const float gain = together * (on_note ? 1.0f : kEmptyGain);
+  // up to much more than the first one.
+  const float gain = chord_keys_ == 1 ? 1.0f : kChordGain;
   const float cents = lane_cents(lane) + (alternate_[l] ? kAlternateCents : -kAlternateCents);
   alternate_[l] = !alternate_[l];
   push(Trigger{static_cast<std::int8_t>(lane), Kind::Press, gain, cents});
-  if (on_note) {
-    push(Trigger{static_cast<std::int8_t>(lane), Kind::Hit, kHitGain * together, cents});
-  }
 }
 
 void KeySound::release(int lane, bool completed, SongTime at) noexcept {
@@ -103,7 +103,7 @@ void KeySound::release(int lane, bool completed, SongTime at) noexcept {
   if (lane < 0 || lane >= lanes_) return;
   down_[static_cast<std::size_t>(lane)] = false;
   if (completed && !plain_) {
-    push(Trigger{static_cast<std::int8_t>(lane), Kind::Release, kReleaseGain, kReleaseCents});
+    push(Trigger{static_cast<std::int8_t>(lane), Kind::End, kEndGain, 0.0f});
   }
 }
 
@@ -117,9 +117,9 @@ void KeySound::render(float* out, std::size_t frames) noexcept {
         if (v.active && v.lane == t.lane && v.fade <= 0.0f) v.fade = 1.0f;
       }
     }
-    const bool hit = t.kind == Kind::Hit;
-    const float* data = hit ? hit_ : press_;
-    const std::size_t count = hit ? hit_frames_ : press_frames_;
+    const bool end = t.kind == Kind::End;
+    const float* data = end ? end_ : press_;
+    const std::size_t count = end ? end_frames_ : press_frames_;
     if (data == nullptr || count < 2) continue;
     Voice* voice = nullptr;
     for (Voice& v : voices_) {
@@ -170,7 +170,7 @@ void KeySound::render(float* out, std::size_t frames) noexcept {
   }
 
   const float gain = sample_gain_.load(std::memory_order_relaxed) *
-                     master_gain_.load(std::memory_order_relaxed);
+                     master_gain_.load(std::memory_order_relaxed) * (plain_ ? 1.0f : kMakeup);
   const std::size_t channels = static_cast<std::size_t>(channels_);
   for (std::size_t i = 0; i < frames; ++i) {
     float left = 0.0f;
@@ -191,8 +191,8 @@ void KeySound::render(float* out, std::size_t frames) noexcept {
       left += s * v.left * level;
       right += s * v.right * level;
     }
-    left = soft_clip(left * gain);
-    right = soft_clip(right * gain);
+    left = bend(left * gain);
+    right = bend(right * gain);
     float* frame = out + i * channels;
     if (channels == 1) {
       frame[0] += (left + right) * kMonoDownmix;

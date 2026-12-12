@@ -1,6 +1,5 @@
 #include "app/app.hpp"
 
-#include <algorithm>
 #include <atomic>
 #include <cctype>
 #include <filesystem>
@@ -36,11 +35,15 @@ void render_audio(void* ctx, float* out, std::size_t frames) noexcept {
   static_cast<Mixer*>(ctx)->render(out, frames);
 }
 
-// The song's callback: the music first, then the keys on top of it.
+// The song's callback: the music first, then the keys on top of it, then the
+// sum through the limiter. The keys are mixed to be heard over the music, so
+// the two together go past full scale at a loud passage; the limiter bends
+// that instead of letting the device cut it off.
 void render_game_audio(void* ctx, float* out, std::size_t frames) noexcept {
   auto* game = static_cast<GameAudioContext*>(ctx);
   game->mixer->render(out, frames);
   game->keys->render(out, frames);
+  KeySound::limit(out, frames * kChannels);
 }
 
 // The words of the window over the game, in the language the menu is in now.
@@ -169,7 +172,7 @@ bool App::init(const Options& options, std::string* error) {
     return !out->empty();
   };
   if (!load_sound("/sounds/key-press.wav", &key_press_)) key_press_ = make_click(kSampleRate);
-  if (!load_sound("/sounds/key-hit.wav", &key_hit_)) key_hit_ = make_tick(kSampleRate);
+  if (!load_sound("/sounds/key-end.wav", &key_end_)) key_end_ = make_tick(kSampleRate);
   chime_ = make_chime(kSampleRate);
   tick_ = make_tick(kSampleRate);
 
@@ -698,14 +701,12 @@ void App::update_game() {
   const std::vector<Judgement>& results = song_->session.judge().results();
   if (results.size() > song_->results_seen) {
     // What each new judgement means for the sound of the keys: a hold whose
-    // head was hit is in progress until its tail is judged; anything else
-    // that has been judged is over.
+    // head was hit is in progress until its tail is judged.
     for (; song_->results_seen < results.size(); ++song_->results_seen) {
       const Judgement& j = results[song_->results_seen];
-      if (j.note >= song_->note_sound.size()) continue;
+      if (j.note >= song_->chart.notes.size()) continue;
       const bool hold_begun =
           !j.tail && j.grade != Grade::Miss && song_->chart.notes[j.note].is_hold();
-      song_->note_sound[j.note] = hold_begun ? 1 : 2;
       if (hold_begun) {
         song_->holds_in_progress.push_back(j.note);
       } else if (j.tail) {
@@ -861,7 +862,7 @@ bool App::start_song(std::string* error) {
   // music stays in the mixer and is mixed first.
   keys_ = std::make_unique<KeySound>(kSampleRate, kChannels, kGameLanes);
   keys_->set_press_sample(key_press_.data(), key_press_.size());
-  keys_->set_hit_sample(key_hit_.data(), key_hit_.size());
+  keys_->set_end_sample(key_end_.data(), key_end_.size());
   const float master_gain = static_cast<float>(settings.master_volume) / 100.0f;
   mixer_->set_master_gain(master_gain);
   mixer_->set_music_gain(static_cast<float>(settings.music_volume) / 100.0f);
@@ -871,7 +872,6 @@ bool App::start_song(std::string* error) {
   // The clock is created with the calibration, because it is baked into the
   // clock when it locks onto the audio.
   song_ = std::make_unique<Song>(chart_, static_cast<SongTime>(offset_ms * 1000.0));
-  song_->note_sound.assign(chart_.notes.size(), 0);
 
   platform::AudioConfig audio_config;
   audio_config.sample_rate = kSampleRate;
@@ -1074,7 +1074,7 @@ void App::press(int lane, bool down, SongTime at) {
   if (!options_.record_path.empty()) song_->recording.record(InputRecord{at, lane, down});
   if (keys_ != nullptr) {
     if (down) {
-      keys_->press(lane, lands_on_note(lane, at), at);
+      keys_->press(lane, at);
     } else {
       keys_->release(lane, completes_hold(lane, at), at);
     }
@@ -1082,23 +1082,6 @@ void App::press(int lane, bool down, SongTime at) {
   if (lane >= 0 && lane < kGameLanes) {
     song_->lane_down[static_cast<std::size_t>(lane)] = down;
   }
-}
-
-// Whether a note is there to be hit by a press on `lane` at `at`: a note of
-// that lane, not judged yet, whose time is within the judge's good window.
-// It only decides how the press sounds; the judge is the authority on
-// whether the note was hit.
-bool App::lands_on_note(int lane, SongTime at) const {
-  if (song_ == nullptr) return false;
-  const SongTime window = song_->session.judge().windows().good;
-  const std::vector<Note>& notes = song_->chart.notes;
-  auto it = std::lower_bound(notes.begin(), notes.end(), at - window,
-                             [](const Note& note, SongTime t) { return note.time < t; });
-  for (; it != notes.end() && it->time <= at + window; ++it) {
-    const std::size_t index = static_cast<std::size_t>(it - notes.begin());
-    if (it->lane == lane && song_->note_sound[index] == 0) return true;
-  }
-  return false;
 }
 
 // Whether a release on `lane` at `at` carries a hold of that lane to its
