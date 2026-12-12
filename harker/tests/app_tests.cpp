@@ -885,6 +885,53 @@ void test_key_sound_changes_its_style() {
   CHECK(std::fabs(energy(1.0f, false) - energy(0.0f, false)) < energy(0.0f, false) * 0.01f);
 }
 
+// The key plays a piece of the music: the slice of the song that the press
+// lands on, and that slice instead of the key's own sound.
+void test_key_sound_plays_a_piece_of_the_music() {
+  std::vector<float> music(48000);
+  for (std::size_t i = 0; i < music.size(); ++i) {
+    music[i] = 0.5f * std::sin(2.0f * 3.14159265f * 1000.0f * static_cast<float>(i) / 48000.0f);
+  }
+  // The slice is the music from that moment on.
+  const KeySound::Sample slice =
+      KeySound::sample_at(music.data(), music.size(), 48000, 500'000, 4320);
+  CHECK(slice.data == music.data() + 24000);
+  CHECK(slice.frames == 4320);
+  // Silence, and a moment the song has not reached yet, give no slice.
+  const std::vector<float> quiet(48000, 0.0f);
+  CHECK(KeySound::sample_at(quiet.data(), quiet.size(), 48000, 500'000, 4320).frames == 0);
+  CHECK(KeySound::sample_at(music.data(), music.size(), 48000, 5'000'000, 4320).frames == 0);
+  CHECK(KeySound::sample_at(music.data(), music.size(), 48000, 0, 4320).frames == 0);
+
+  // And the key plays that piece, at its pitch, instead of its own sound.
+  const std::vector<float> press = sine(1000.0f, 0.2f, 0.25f);
+  const std::vector<float> end = sine(2000.0f, 0.2f, 0.25f);
+  const std::vector<float> piece = sine(4000.0f, 0.2f, 0.25f);
+  const auto crossings = [&](bool sampled) {
+    KeySound keys(kKeyRate, 1, kGameLanes);
+    keys.set_press_sample(press.data(), press.size());
+    keys.set_end_sample(end.data(), end.size());
+    std::vector<float> out(2880);
+    if (sampled) {
+      keys.press(1, 0, KeySound::Tone{}, KeySound::Sample{piece.data(), piece.size()});
+    } else {
+      keys.press(1, 0);
+    }
+    keys.render(out.data(), out.size());
+    int count = 0;
+    for (std::size_t i = 1; i < out.size(); ++i) {
+      if ((out[i - 1] < 0.0f) != (out[i] < 0.0f)) ++count;
+    }
+    return count;
+  };
+  const int own = crossings(false);
+  const int sampled = crossings(true);
+  // A sine crosses zero twice a cycle: 1000 Hz over 60 ms is 120 crossings.
+  CHECK(own > 100);
+  CHECK(own < 200);
+  CHECK(sampled > own * 2);  // the piece's 4000 Hz instead
+}
+
 }  // namespace
 
 int main() {
@@ -924,6 +971,7 @@ int main() {
       {"melody_follows_the_music", test_melody_follows_the_music},
       {"key_sound_follows_the_tone", test_key_sound_follows_the_tone},
       {"key_sound_changes_its_style", test_key_sound_changes_its_style},
+      {"key_sound_plays_a_piece_of_the_music", test_key_sound_plays_a_piece_of_the_music},
   };
   for (const Test& test : tests) {
     const int before = g_failures;

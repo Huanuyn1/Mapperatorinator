@@ -31,6 +31,10 @@ namespace {
 constexpr int kSampleRate = 48000;
 constexpr int kChannels = 2;
 
+// How long the piece of music a key plays is: the same as the key's own
+// sound, so that the two feel the same length.
+constexpr std::size_t kSamplerFrames = 4320;  // 90 ms
+
 // The audio callback only mixes; it never allocates and never locks.
 void render_audio(void* ctx, float* out, std::size_t frames) noexcept {
   static_cast<Mixer*>(ctx)->render(out, frames);
@@ -1092,8 +1096,12 @@ void App::press(int lane, bool down, SongTime at) {
     // The key follows the music: the pitch of the melody and the loudness of
     // the song, read off the spectrum the picture is already working out.
     const KeySound::Tone tone = melody_.tone();
+    // And it plays the music: a piece of the song from this moment on, so
+    // that the key sounds like the song itself.
+    const KeySound::Sample sample =
+        KeySound::sample_at(music_.data(), music_.size(), kSampleRate, at, kSamplerFrames);
     if (down) {
-      keys_->press(lane, at, tone);
+      keys_->press(lane, at, tone, sample);
     } else {
       keys_->release(lane, completes_hold(lane, at), at, tone);
     }
