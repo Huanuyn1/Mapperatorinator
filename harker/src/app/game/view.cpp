@@ -258,8 +258,9 @@ void View::ensure_skin(Paint& paint, const Theme::Color::Vapor& v, const Theme::
         // edges and in the glow around it.
         const SDL_Color lit = towards(base, v.text, 0.25f);
         const SDL_Color dark = towards(base, v.glass, 0.25f);
-        // The edge is nearly white: it is what makes the note read.
-        const SDL_Color edge_color = towards(base, v.text, 0.85f);
+        // The edge is bright, but not white-hot: a note that glares is a
+        // note the player stops looking at.
+        const SDL_Color edge_color = towards(base, v.text, 0.6f);
         // The glow around the note is the lane's own colour, bright.
         const SDL_Color halo_color = towards(base, v.text, 0.45f);
         for (int y = 0; y < kFace; ++y) {
@@ -275,7 +276,7 @@ void View::ensure_skin(Paint& paint, const Theme::Color::Vapor& v, const Theme::
                 rounded_rect_edge(px - kRim, py - kRim, kCell - 2.0f * kRim, kFace - 2.0f * kRim, 0.0f);
             const float tight = std::clamp(1.0f - std::fabs(shrunk) / (kRim * 0.45f), 0.0f, 1.0f);
             const float wide = std::clamp(1.0f - std::fabs(shrunk) / (kRim * 1.7f), 0.0f, 1.0f);
-            const float glow = tight * 0.75f + wide * wide * 0.4f;
+            const float glow = tight * 0.6f + wide * wide * 0.3f;
             SDL_WriteSurfacePixel(surface, bx + x, kFace + y, halo_color.r, halo_color.g,
                                   halo_color.b, static_cast<Uint8>(255.0f * glow));
             const float coverage = std::clamp(0.5f - edge, 0.0f, 1.0f);
@@ -294,7 +295,7 @@ void View::ensure_skin(Paint& paint, const Theme::Color::Vapor& v, const Theme::
             // over the body, so the road shows through the middle of a note
             // and not through its frame.
             const float body_alpha = coverage * (0.52f - 0.24f * t);
-            const float edge_alpha = coverage * rim * (0.92f - 0.42f * t);
+            const float edge_alpha = coverage * rim * (0.82f - 0.36f * t);
             const float total = edge_alpha + body_alpha * (1.0f - edge_alpha);
             if (total <= 0.0f) {
               SDL_WriteSurfacePixel(surface, bx + x, y, 0, 0, 0, 0);
@@ -835,7 +836,7 @@ void View::draw(Frame& frame) {
         // A note is a light, not an object: it has a glow, not a shadow.
         const float reach = 16.0f * s;
         append_note_sprite(halos, lane, expand_note(shape, reach),
-                           SDL_FColor{1.0f, 1.0f, 1.0f, 0.85f * dim}, true);
+                           SDL_FColor{1.0f, 1.0f, 1.0f, 0.45f * dim}, true);
       }
       append_note_sprite(heads, lane, shape, tint, false);
       // A hold wears a bright cap on its head: it is not a tap, it has to be
