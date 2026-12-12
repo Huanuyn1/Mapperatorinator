@@ -22,7 +22,8 @@ class Spectrum {
   static constexpr std::size_t kBands = 32;
   // The window the spectrum is taken from. 2048 samples at 48 kHz is 43 ms:
   // long enough to tell the bass from the mids, short enough that a hit is
-  // seen as it is heard.
+  // seen as it is heard. A shorter window was tried and the melody could not
+  // be read out of it: at 200 Hz there are only a few bins to a band.
   static constexpr std::size_t kWindow = 2048;
   // The bands that hold the melody: from about 200 Hz to about 4 kHz.
   static constexpr std::size_t kMelodyLow = 9;

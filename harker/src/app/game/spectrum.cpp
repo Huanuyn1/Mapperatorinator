@@ -37,7 +37,7 @@ constexpr float kRmsFall = 0.20f;
 // How fast the height of the melody follows the music, and how slowly the
 // song's own register is remembered. The height comes up in a moment, so
 // that a drum is not read as the melody, and falls slowly.
-constexpr float kHeightRise = 0.08f;
+constexpr float kHeightRise = 0.05f;
 constexpr float kHeightFall = 0.30f;
 constexpr float kHomeFall = 8.0f;
 // How loud a band has to be before it counts as the melody.

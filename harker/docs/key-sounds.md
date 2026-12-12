@@ -106,8 +106,22 @@
 ```sh
 python3 tools/mix_key_sound.py assets/y2k/sounds/key-press.wav \
   SRC_HOLY_PANDA.wav:0 SRC_OSU_HITNORMAL.wav:-3:0:200 SRC_CHERRY_BLUE.wav:-4 \
-  --peak 1.0 --drive 2.2
+  --peak 1.0 --drive 2.2 --max-ms 90 --fade-ms 15
 ```
+
+### 多长
+
+键音**要短**。长尾巴的问题不是好不好听，是**下一次按下去听不清**：上一声还在响，
+新一下的反馈就被埋进去了，连打时尤其明显。所以按声音定长度：
+
+| 文件 | 长度 | 尾巴到哪儿 |
+| --- | --- | --- |
+| `key-press.wav` | 90 毫秒 | 70 毫秒后 −7 dB，90 毫秒处淡出 |
+| `key-bright.wav` | 70 毫秒 | 60 毫秒后 −24 dB |
+| `key-end.wav` | 110 毫秒 | 收尾是个掌声，可以长一点 |
+
+渲染出来看：按下后第 9 个 10 毫秒就落到 −35 dB，然后静音。一次按下只占 90 毫秒，
+47 毫秒一打的连段里也不会糊成一团。
 
 ## 响度
 
