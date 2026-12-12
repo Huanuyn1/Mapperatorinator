@@ -6,6 +6,7 @@
 #include <fstream>
 #include <system_error>
 
+#include "platform/audio_convert.hpp"
 #include "platform/zip_reader.hpp"
 
 namespace harker::app {
@@ -89,23 +90,22 @@ bool read_package(const std::string& path, Package* out, std::string* error) {
   if (!package.open(path, error)) return false;
   const platform::ZipEntry* chart = nullptr;
   const platform::ZipEntry* audio = nullptr;
-  bool other_audio = false;
+  const platform::ZipEntry* mp3 = nullptr;
   for (const platform::ZipEntry& entry : package.entries()) {
     const std::string extension = lowered(fs::path(entry.name).extension().string());
     if (extension == ".osu" && chart == nullptr) chart = &entry;
     if (extension == ".wav" && audio == nullptr) audio = &entry;
-    if (extension == ".mp3" || extension == ".ogg" || extension == ".flac" || extension == ".m4a") {
-      other_audio = true;
-    }
+    if (extension == ".mp3" && mp3 == nullptr) mp3 = &entry;
   }
   if (chart == nullptr) return fail("the package has no .osu chart in it");
-  if (audio == nullptr) {
-    return fail(other_audio ? "the audio in the package is not a WAV file, which is all the game can play"
-                            : "the package has no WAV audio in it");
-  }
+  // A WAV is what the game plays; an mp3 is what most beatmaps come with,
+  // and it has to be converted before it can be played.
+  if (audio == nullptr) audio = mp3;
+  if (audio == nullptr) return fail("the package has no audio in it");
   std::vector<std::uint8_t> bytes;
   if (!package.read(*chart, &bytes, error)) return false;
   out->osu_text.assign(bytes.begin(), bytes.end());
+  out->chart_name = fs::path(chart->name).filename().string();
   if (!package.read(*audio, &out->audio, error)) return false;
   out->audio_name = fs::path(audio->name).filename().string();
   return true;
@@ -216,6 +216,75 @@ bool write_package(const std::string& path, const std::string& osu_text, const s
   audio.name = fs::path(wav_path).filename().string();
   audio.data = std::move(wav);
   if (!write_file(path, stored_zip({chart, audio}))) return fail("cannot write " + path);
+  return true;
+}
+
+namespace {
+
+// The chart's text with the name of the audio in it changed. A chart that
+// does not name an audio keeps the one it has.
+std::string rename_audio(const std::string& osu_text, const std::string& audio_name) {
+  std::string out;
+  out.reserve(osu_text.size() + audio_name.size());
+  std::size_t at = 0;
+  while (at < osu_text.size()) {
+    std::size_t end = osu_text.find('\n', at);
+    if (end == std::string::npos) end = osu_text.size();
+    std::string line = osu_text.substr(at, end - at);
+    const std::size_t first = line.find_first_not_of(" \t\r");
+    if (first != std::string::npos && line.compare(first, 13, "AudioFilename") == 0) {
+      line = "AudioFilename: " + audio_name;
+    }
+    out += line;
+    if (end < osu_text.size()) out += '\n';
+    at = end + 1;
+  }
+  return out;
+}
+
+}  // namespace
+
+bool prepare_package(const std::string& path, const std::string& work_dir, int sample_rate,
+                     std::string* prepared, std::string* error) {
+  const auto fail = [error](const std::string& why) {
+    if (error != nullptr) *error = why;
+    return false;
+  };
+  Package package;
+  if (!read_package(path, &package, error)) return false;
+  const std::string extension = lowered(fs::path(package.audio_name).extension().string());
+  if (extension == ".wav") {
+    *prepared = path;
+    return true;
+  }
+  // The audio is in another format. The game plays WAV and nothing else, so
+  // it is converted with an external program and put back into a package.
+  const fs::path directory = work_dir.empty() ? fs::path(path).parent_path() : fs::path(work_dir);
+  const std::string stem = fs::path(path).stem().string();
+  const fs::path original = directory / (stem + ".original." + extension);
+  const fs::path wav = directory / (stem + ".converted.wav");
+  const fs::path target = directory / (stem + ".converted.osz");
+  std::error_code ignored;
+  if (!write_file(original.string(), package.audio)) return fail("cannot write " + original.string());
+  const bool converted =
+      platform::convert_audio_to_wav(original.string(), wav.string(), sample_rate, error);
+  fs::remove(original, ignored);
+  if (!converted) {
+    fs::remove(wav, ignored);
+    return false;
+  }
+  // The chart names the audio it was made with, and it has to name the WAV
+  // that is in the package now.
+  const std::string chart = rename_audio(package.osu_text, wav.filename().string());
+  const bool written = write_package(target.string(), chart,
+                                     package.chart_name.empty() ? "beatmap.osu" : package.chart_name,
+                                     wav.string(), error);
+  fs::remove(wav, ignored);
+  if (!written) {
+    fs::remove(target, ignored);
+    return false;
+  }
+  *prepared = target.string();
   return true;
 }
 

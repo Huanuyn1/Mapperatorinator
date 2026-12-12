@@ -132,6 +132,7 @@ if(HARKER_BUILD_GAME)
   find_package(Threads REQUIRED)
 
   add_library(harker_platform STATIC
+    src/platform/audio_convert.cpp
     src/platform/audio_decode.cpp
     src/platform/audio_output.cpp
     src/platform/host_time.cpp
@@ -142,7 +143,7 @@ if(HARKER_BUILD_GAME)
   )
   target_link_libraries(harker_platform
     PUBLIC harker_core SDL3::SDL3 Threads::Threads
-    PRIVATE harker_options
+    PRIVATE harker_options harker_process
   )
   harker_add_host_clock(harker_platform)
   harker_add_audio_backends(harker_platform)

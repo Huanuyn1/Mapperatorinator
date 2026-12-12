@@ -18,6 +18,16 @@ bool load_package(const Config& config, const std::string& osz_path, ChartSource
   try {
     Package package;
     if (!read_package(osz_path, &package, error)) return false;
+    // The game decodes WAV and nothing else. A package whose audio is an
+    // mp3 has to be prepared (converted) before it can be played.
+    if (package.audio_name.size() < 4 ||
+        package.audio_name.compare(package.audio_name.size() - 4, 4, ".wav") != 0) {
+      if (error != nullptr) {
+        *error = "the audio in the package is " + package.audio_name +
+                 ", and the game can only play WAV; import it again and it will be converted";
+      }
+      return false;
+    }
     std::istringstream in(package.osu_text);
     const Chart loaded = parse_osu(in);
     if (!check_generated(loaded, package.audio_name, 0, error)) return false;

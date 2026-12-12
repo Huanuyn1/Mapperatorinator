@@ -546,10 +546,22 @@ void App::import_file(std::string path) {
   const std::filesystem::path dir(config_.menu.music_dir);
 
   if (ext == ".osz") {
+    // The game plays WAV and nothing else, and most beatmaps come with an
+    // mp3 inside: the package is prepared first, which converts the audio
+    // and puts it back together.
+    std::string prepared;
+    if (!prepare_package(src.string(), dir.string(), kSampleRate, &prepared, &error)) {
+      fail("the package could not be prepared");
+      return;
+    }
     const std::filesystem::path dest = dir / src.filename();
-    if (!copy_file(src.string(), dest.string(), &error)) {
+    if (!copy_file(prepared, dest.string(), &error)) {
       fail("the package could not be copied");
       return;
+    }
+    if (prepared != src.string()) {
+      std::error_code removed;
+      std::filesystem::remove(prepared, removed);
     }
     std::lock_guard<std::mutex> lock(worker_mutex_);
     worker_done_ = true;
