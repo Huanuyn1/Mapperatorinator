@@ -34,9 +34,32 @@ constexpr float kMidFall = 0.18f;
 constexpr float kTrebleFall = 0.12f;
 constexpr float kRmsFall = 0.20f;
 
+// How fast the height of the melody follows the music, and how slowly the
+// song's own register is remembered. The height comes up in a moment, so
+// that a drum is not read as the melody, and falls slowly.
+constexpr float kHeightRise = 0.08f;
+constexpr float kHeightFall = 0.30f;
+constexpr float kHomeFall = 8.0f;
+// How loud a band has to be before it counts as the melody.
+constexpr float kMelodyFloor = 0.04f;
+
 // The envelope: a level rises at once and falls with a time constant.
 float follow(float now, float target, float dt, float seconds) {
   return std::max(target, now * std::exp(-dt / seconds));
+}
+
+// A level that follows its target both ways, slowly: the register of the
+// song moves with the music, but not with its notes.
+float drift(float now, float target, float dt, float seconds) {
+  const float share = 1.0f - std::exp(-dt / seconds);
+  return now + (target - now) * share;
+}
+
+// The height of the melody: up in a moment, down slowly.
+float height_follow(float now, float target, float dt) {
+  const float share = target > now ? 1.0f - std::exp(-dt / kHeightRise)
+                                   : 1.0f - std::exp(-dt / kHeightFall);
+  return now + (target - now) * share;
 }
 
 }  // namespace
@@ -72,6 +95,9 @@ void Spectrum::reset() {
   treble_ = 0.0f;
   rms_ = 0.0f;
   bands_.fill(0.0f);
+  height_ = 0.0f;
+  home_ = 0.0f;
+  home_set_ = false;
 }
 
 void Spectrum::transform(float* re, float* im) const {
@@ -117,6 +143,9 @@ void Spectrum::update(const float* samples, std::size_t frames, int sample_rate,
       const float share = static_cast<float>(b) / static_cast<float>(kBands - 1);
       bands_[b] = follow(bands_[b], 0.0f, dt, kBandFall - kBandFallSpread * share);
     }
+    // With no music there is no melody: the height drifts back to the
+    // register of the song, and stays there.
+    if (home_set_) height_ = height_follow(height_, home_, dt);
     return;
   }
 
@@ -161,6 +190,37 @@ void Spectrum::update(const float* samples, std::size_t frames, int sample_rate,
     const float high =
         kBandLow * std::pow(kBandRatio, static_cast<float>(b + 1) / static_cast<float>(kBands));
     bands_[b] = follow(bands_[b], band(low, high), dt, kBandFall - kBandFallSpread * share);
+  }
+
+  // Where the melody sits: the middle of the energy between 200 Hz and 4 kHz.
+  // The bands are weighted by the square of their level, so that the peak of
+  // the melody counts and the leakage of the window into the quiet bands does
+  // not: a plain weighted middle would sit in the middle of the spectrum
+  // whatever the music played.
+  // And the register of this song: that height, remembered slowly, so that
+  // the melody can be compared with the song's own usual height.
+  float total = 0.0f;
+  float weighted = 0.0f;
+  float peak = 0.0f;
+  for (std::size_t b = kMelodyLow; b <= kMelodyHigh; ++b) {
+    const float level = bands_[b];
+    peak = std::max(peak, level);
+    const float weight = level * level;
+    total += weight;
+    weighted += weight * static_cast<float>(b);
+  }
+  // There has to be a melody to speak of: the leakage of the window into the
+  // quiet bands is not one, and the register of the song must not be set
+  // from it.
+  if (peak > kMelodyFloor && total > 1e-6f) {
+    const float height = weighted / total;
+    height_ = height_follow(height_, height, dt);
+    if (!home_set_) {
+      home_ = height;
+      home_set_ = true;
+    } else {
+      home_ = drift(home_, height_, dt, kHomeFall);
+    }
   }
 }
 

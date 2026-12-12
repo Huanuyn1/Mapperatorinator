@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "app/font_metrics.hpp"
+#include "app/game/melody.hpp"
 #include "app/game/road.hpp"
 #include "app/game/spectrum.hpp"
 #include "app/key_sound.hpp"
@@ -759,6 +760,102 @@ void test_key_sound_is_loud_but_never_clips() {
   CHECK(quiet[15] == 0.8f);
 }
 
+// What the melody makes of a line that moves: the song sits at `home_hz` for
+// a while, so that its register settles, and then the line moves to `hz`.
+// What the key would take at that moment is returned.
+KeySound::Tone melody_after(float home_hz, float hz, float level = 0.5f) {
+  game::Spectrum spectrum;
+  game::Melody melody;
+  const int rate = 48000;
+  const int seconds = 4;
+  std::vector<float> music(static_cast<std::size_t>(rate) * seconds, 0.0f);
+  const std::size_t home_end = static_cast<std::size_t>(rate) * 2;
+  for (std::size_t i = 0; i < music.size(); ++i) {
+    // The phase starts again where the line moves, so that the move is not
+    // a click.
+    const float t = i < home_end ? static_cast<float>(i) / rate
+                                 : static_cast<float>(i - home_end) / rate;
+    const float hz_now = i < home_end ? home_hz : hz;
+    music[i] = level * std::sin(2.0f * 3.14159265f * hz_now * t);
+  }
+  // The spectrum reads the window that ends at the song's time.
+  for (int step = 0; step < seconds * 60; ++step) {
+    spectrum.update(music.data(), music.size(), rate, static_cast<SongTime>(step) * 16'667,
+                    1.0f / 60.0f);
+    melody.update(spectrum);
+  }
+  return melody.tone();
+}
+
+// The key follows the melody: a line that rises lifts the key with it, a
+// line that falls takes it down, and it always lands on a note of the scale.
+// Its volume follows the loudness of the song.
+void test_melody_follows_the_music() {
+  const KeySound::Tone same = melody_after(250.0f, 250.0f);
+  const KeySound::Tone up = melody_after(250.0f, 3000.0f);
+  const KeySound::Tone down = melody_after(3000.0f, 250.0f);
+  CHECK(same.cents == 0.0f);
+  CHECK(up.cents > 0.0f);
+  CHECK(down.cents < 0.0f);
+  CHECK(up.cents > down.cents);
+  CHECK(std::fabs(up.cents) <= 1200.0f);
+  CHECK(std::fabs(down.cents) <= 1200.0f);
+  // Every pitch is a step of the pentatonic scale: a multiple of a hundred
+  // cents, and one of the five steps of an octave.
+  for (const KeySound::Tone tone : {same, up, down}) {
+    const int cents = static_cast<int>(std::lround(tone.cents));
+    CHECK(cents % 100 == 0);
+    const int step = ((cents % 1200) + 1200) % 1200;
+    CHECK(step == 0 || step == 200 || step == 400 || step == 700 || step == 900);
+  }
+  // The volume follows the loudness of the song.
+  const KeySound::Tone quiet = melody_after(1000.0f, 1000.0f, 0.05f);
+  const KeySound::Tone loud = melody_after(1000.0f, 1000.0f, 0.9f);
+  CHECK(loud.gain > quiet.gain);
+  CHECK(quiet.gain > 0.5f);
+  CHECK(loud.gain <= 1.5f);
+}
+
+// The key plays the tone it is given: the pitch it is shifted by, and how
+// much louder it is.
+void test_key_sound_follows_the_tone() {
+  // The sample has to be longer than the window that is counted, or a
+  // pitch that is shifted up simply runs out of sound sooner.
+  const std::vector<float> press = sine(1000.0f, 0.2f, 0.25f);
+  const std::vector<float> end = sine(2000.0f, 0.2f, 0.25f);
+  const auto crossings = [&](float cents) {
+    KeySound keys(kKeyRate, 1, kGameLanes);
+    keys.set_press_sample(press.data(), press.size());
+    keys.set_end_sample(end.data(), end.size());
+    std::vector<float> out(2880);
+    keys.press(1, 0, KeySound::Tone{cents, 1.0f});
+    keys.render(out.data(), out.size());
+    int count = 0;
+    for (std::size_t i = 1; i < out.size(); ++i) {
+      if ((out[i - 1] < 0.0f) != (out[i] < 0.0f)) ++count;
+    }
+    return count;
+  };
+  const int plain = crossings(0.0f);
+  const int up = crossings(700.0f);
+  const int down = crossings(-700.0f);
+  CHECK(up > plain + 10);
+  CHECK(down < plain - 10);
+
+  // And the gain of the tone is the volume of the key.
+  const auto energy = [&](float gain) {
+    KeySound keys(kKeyRate, 2, kGameLanes);
+    set_up(keys, press, end);
+    std::vector<float> out(4800 * 2, 0.0f);
+    keys.press(1, 0, KeySound::Tone{0.0f, gain});
+    keys.render(out.data(), 4800);
+    float sum = 0.0f;
+    for (const float s : out) sum += s * s;
+    return sum;
+  };
+  CHECK(energy(2.0f) > energy(1.0f) * 3.0f);
+}
+
 }  // namespace
 
 int main() {
@@ -795,6 +892,8 @@ int main() {
       {"key_sound_cuts_its_own_tail", test_key_sound_cuts_its_own_tail},
       {"key_sound_lanes_have_their_own_pitch", test_key_sound_lanes_have_their_own_pitch},
       {"key_sound_is_loud_but_never_clips", test_key_sound_is_loud_but_never_clips},
+      {"melody_follows_the_music", test_melody_follows_the_music},
+      {"key_sound_follows_the_tone", test_key_sound_follows_the_tone},
   };
   for (const Test& test : tests) {
     const int before = g_failures;

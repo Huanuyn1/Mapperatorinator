@@ -24,6 +24,9 @@ class Spectrum {
   // long enough to tell the bass from the mids, short enough that a hit is
   // seen as it is heard.
   static constexpr std::size_t kWindow = 2048;
+  // The bands that hold the melody: from about 200 Hz to about 4 kHz.
+  static constexpr std::size_t kMelodyLow = 9;
+  static constexpr std::size_t kMelodyHigh = 26;
 
   Spectrum();
 
@@ -44,6 +47,13 @@ class Spectrum {
   // (index 0) to the treble: what the visualizer draws its rays with.
   const std::array<float, kBands>& bands() const { return bands_; }
 
+  // Where the melody sits: the middle of the energy between about 200 Hz
+  // and 4 kHz, as a number of bands. And the register of this song: that
+  // height, remembered slowly, so that the melody can be compared with the
+  // song's own usual height rather than with a fixed number.
+  float melody_height() const { return height_; }
+  float melody_home() const { return home_; }
+
  private:
   // The fast Fourier transform of the window, in place.
   void transform(float* re, float* im) const;
@@ -59,6 +69,9 @@ class Spectrum {
   float mid_ = 0.0f;
   float treble_ = 0.0f;
   float rms_ = 0.0f;
+  float height_ = 0.0f;  // where the melody sits now
+  float home_ = 0.0f;    // where this song usually sits
+  bool home_set_ = false;
 };
 
 }  // namespace harker::app::game

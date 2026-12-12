@@ -54,7 +54,7 @@ src/app/       呈现层
 | --- | --- |
 | `README.md` | 怎么构建、怎么跑、几个设计决定 |
 | `docs/presentation-api.md` | 表现层的契约:数据从哪来、能改什么、不能改什么 |
-| `docs/key-sounds.md` | 按键音效的规则、素材和试听方法 |
+| `docs/key-sounds.md` | 按键音效的规则、跟着旋律走的算法、素材和试听方法 |
 | `docs/portability.md` | 各层的可移植性:接一个平台要做什么 |
 | `docs/cross-platform-porting-review.md` | 跨平台评估的评审记录 |
 | `docs/prompts/*.md` | 各项工作的规格说明(菜单、3D 绑键、拟物化、暂停结算) |
@@ -71,6 +71,10 @@ src/app/       呈现层
   路从屏幕顶端铺到判定线,占满全屏;判定线以上按透视收窄,以下仍是输入用的平面列。
   配色和尺寸在 `Theme::Color::Vapor` 和 `Theme::Layout::Game`。
   设计稿和对照表在 `docs/design/vaporwave-2026-12-11/`。
+- **按键声跟着音乐走。** 触发逻辑照 BanG Dream! 的「ライブ中のSE」:按下就响,不看判定,
+  长按拖到尾端再松开才有收尾音。音高和音量取自可视化那套频谱(`game/spectrum.*`):
+  音高是旋律相对这首歌自己音区的高度(落到五声音阶上),音量跟着歌曲响度。
+  规则和素材见 `docs/key-sounds.md`。
 - **3D 桌面、Win98 拟物件、壁纸功能已经删掉。** 软盘库和改键台是菜单里的两页。
 - **呈现层收在一个环境里。** 换配色改 `theme.hpp` 的 `Theme::Color`，换尺寸改
   `Theme::Layout`;屏幕文件不直接调 SDL,颜色只从 `Frame::theme` 读。

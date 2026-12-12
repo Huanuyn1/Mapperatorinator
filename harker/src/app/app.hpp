@@ -17,6 +17,7 @@
 #include "app/environment.hpp"
 #include "app/menu/menu.hpp"
 #include "app/overlay/overlay.hpp"
+#include "app/game/melody.hpp"
 #include "app/game/view.hpp"
 #include "app/key_sound.hpp"
 #include "core/chart.hpp"
@@ -257,6 +258,8 @@ class App {
   // The state of the frame that is drawn. It lives here because the screen
   // that draws it is not the one that fills it in.
   ViewState game_state_ = {};
+  // How the keys should sound at this moment, from what the music is doing.
+  game::Melody melody_;
   std::chrono::steady_clock::time_point deadline_ = {};
   // When the song was paused, so that the time spent paused does not count
   // against the deadline.

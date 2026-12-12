@@ -32,6 +32,11 @@ namespace harker::app {
 //  * A hold that is carried to its end sounds a second, brighter sound when
 //    the key comes up; let go early, and nothing sounds.
 //
+// On top of that the key follows the music: its pitch is where the melody
+// is against the register of the song, on a pentatonic scale, and its volume
+// follows how loud the song is. The game works both out from the spectrum
+// the picture already needs.
+//
 // The keys are mixed to be heard over the music: they are louder than their
 // files, and a soft limiter keeps a chord, and the music under it, from
 // clipping.
@@ -42,6 +47,14 @@ namespace harker::app {
 class KeySound {
  public:
   static constexpr std::size_t kMaxVoices = 16;
+
+  // How the key sounds at this moment, because of what the music is doing:
+  // the pitch it is shifted by, and how much louder it is than usual. The
+  // game works it out from the spectrum and hands it over with the press.
+  struct Tone {
+    float cents = 0.0f;
+    float gain = 1.0f;
+  };
 
   // The rules, as numbers.
   static constexpr SongTime kChordWindow = 15'000;  // keys this close together are one chord
@@ -87,9 +100,14 @@ class KeySound {
   // --- The game thread ---
   // A key of `lane` went down at the song time `at`.
   void press(int lane, SongTime at) noexcept;
+  // The same, with the tone of the music at that moment: the key follows
+  // the melody's pitch and the song's loudness.
+  void press(int lane, SongTime at, Tone tone) noexcept;
   // The key came up at `at`. `completed` says whether a hold was carried to
   // its end.
   void release(int lane, bool completed, SongTime at) noexcept;
+  // The same, with the tone of the music at that moment.
+  void release(int lane, bool completed, SongTime at, Tone tone) noexcept;
 
   // --- The audio thread ---
   // Adds the keys into `out`, which already holds the music.

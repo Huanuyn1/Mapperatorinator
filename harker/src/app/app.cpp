@@ -16,6 +16,7 @@
 
 #include "app/audio_assets.hpp"
 #include "app/chart_source.hpp"
+#include "app/game/melody.hpp"
 #include "app/key_sound.hpp"
 #include "app/overlay_text.hpp"
 #include "app/playfield_layout.hpp"
@@ -688,6 +689,10 @@ void App::update_game() {
   song_->clock.update(audio_->clock());
   const SongTime song_now = song_->clock.now(host_now);
 
+  // What the music is doing, for the sound of the keys: the key follows the
+  // melody and the loudness of the song.
+  if (view_ != nullptr) melody_.update(view_->spectrum());
+
   if (song_->clock.locked()) {
     while (script_next_ < script_.events().size() &&
            song_->clock.host_time_for(script_.events()[script_next_].time) <= host_now) {
@@ -1073,10 +1078,13 @@ void App::press(int lane, bool down, SongTime at) {
   song_->session.push(InputRecord{at, lane, down});
   if (!options_.record_path.empty()) song_->recording.record(InputRecord{at, lane, down});
   if (keys_ != nullptr) {
+    // The key follows the music: the pitch of the melody and the loudness of
+    // the song, read off the spectrum the picture is already working out.
+    const KeySound::Tone tone = melody_.tone();
     if (down) {
-      keys_->press(lane, at);
+      keys_->press(lane, at, tone);
     } else {
-      keys_->release(lane, completes_hold(lane, at), at);
+      keys_->release(lane, completes_hold(lane, at), at, tone);
     }
   }
   if (lane >= 0 && lane < kGameLanes) {

@@ -84,6 +84,11 @@ class View : public Screen {
   void start_countdown(std::int64_t end_ns);
   void stop_countdown();
 
+  // What the music is doing right now. The picture draws it, and the sound
+  // of the keys follows it: the key plays the melody and keeps up with the
+  // loudness of the song.
+  const game::Spectrum& spectrum() const { return spectrum_; }
+
  private:
   // Bakes what does not change while a song plays: the faces of the notes,
   // the glow of the judgement line, the receptor's frame, the sun, the

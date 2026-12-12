@@ -103,6 +103,7 @@ if(HARKER_BUILD_TESTS)
   # what the picture knows about the notes, and the geometry of the lanes.
   add_executable(harker_app_tests
     tests/app_tests.cpp
+    src/app/game/melody.cpp
     src/app/game/spectrum.cpp
     src/app/key_sound.cpp
     src/app/note_states.cpp
@@ -158,6 +159,7 @@ if(HARKER_BUILD_GAME)
     src/app/environment.cpp
     src/app/font.cpp
     src/app/game/spectrum.cpp
+    src/app/game/melody.cpp
     src/app/game/visualizer.cpp
     src/app/key_sound.cpp
     src/app/library.cpp
@@ -202,6 +204,8 @@ if(HARKER_BUILD_GAME)
   add_executable(key_sound_demo
     tools/key_sound_demo.cpp
     src/app/audio_assets.cpp
+    src/app/game/melody.cpp
+    src/app/game/spectrum.cpp
     src/app/key_sound.cpp
   )
   target_link_libraries(key_sound_demo PRIVATE harker_platform harker_options)

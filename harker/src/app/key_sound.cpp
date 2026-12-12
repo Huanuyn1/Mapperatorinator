@@ -70,7 +70,9 @@ void KeySound::push(const Trigger& trigger) noexcept {
   if (!triggers_.try_push(trigger)) dropped_.fetch_add(1, std::memory_order_relaxed);
 }
 
-void KeySound::press(int lane, SongTime at) noexcept {
+void KeySound::press(int lane, SongTime at) noexcept { press(lane, at, Tone{}); }
+
+void KeySound::press(int lane, SongTime at, Tone tone) noexcept {
   if (lane < 0 || lane >= lanes_) return;
   const std::size_t l = static_cast<std::size_t>(lane);
   if (plain_) {
@@ -91,19 +93,25 @@ void KeySound::press(int lane, SongTime at) noexcept {
   last_press_at_ = at;
 
   // The keys of a chord are told apart by their pitch and kept from adding
-  // up to much more than the first one.
-  const float gain = chord_keys_ == 1 ? 1.0f : kChordGain;
-  const float cents = lane_cents(lane) + (alternate_[l] ? kAlternateCents : -kAlternateCents);
+  // up to much more than the first one. The melody shifts them all together,
+  // and makes them all louder or quieter together.
+  const float gain = (chord_keys_ == 1 ? 1.0f : kChordGain) * tone.gain;
+  const float cents =
+      lane_cents(lane) + (alternate_[l] ? kAlternateCents : -kAlternateCents) + tone.cents;
   alternate_[l] = !alternate_[l];
   push(Trigger{static_cast<std::int8_t>(lane), Kind::Press, gain, cents});
 }
 
 void KeySound::release(int lane, bool completed, SongTime at) noexcept {
+  release(lane, completed, at, Tone{});
+}
+
+void KeySound::release(int lane, bool completed, SongTime at, Tone tone) noexcept {
   (void)at;
   if (lane < 0 || lane >= lanes_) return;
   down_[static_cast<std::size_t>(lane)] = false;
   if (completed && !plain_) {
-    push(Trigger{static_cast<std::int8_t>(lane), Kind::End, kEndGain, 0.0f});
+    push(Trigger{static_cast<std::int8_t>(lane), Kind::End, kEndGain * tone.gain, tone.cents});
   }
 }
 

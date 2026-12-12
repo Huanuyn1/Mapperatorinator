@@ -15,6 +15,8 @@
 #include <vector>
 
 #include "app/audio_assets.hpp"
+#include "app/game/melody.hpp"
+#include "app/game/spectrum.hpp"
 #include "app/key_sound.hpp"
 #include "platform/audio_decode.hpp"
 
@@ -30,6 +32,10 @@ constexpr std::size_t kBlock = 64;
 // The volumes the game starts with (config.hpp): master 80, keys 70.
 constexpr float kMaster = 0.8f;
 constexpr float kKeyVolume = 0.7f;
+
+// Where the music of the file starts in the rendered file: the first key is
+// at 0.2 s, and the music begins with it.
+constexpr double kMusicStart = 0.2;
 
 // Something a key does, `at` seconds into the file.
 struct Event {
@@ -81,7 +87,9 @@ bool write_wav(const std::string& path, const std::vector<float>& samples) {
 
 // Plays `events` over `seconds` the way the game does: the game thread acts,
 // then the audio thread renders a block. With `music`, the keys play over it
-// at the default volumes and the sum goes through the limiter, as in the game.
+// at the default volumes and the sum goes through the limiter, as in the
+// game; the key also follows the melody of that music, as it does in the
+// game.
 std::vector<float> render(const std::vector<Event>& events, double seconds, bool plain,
                           const std::vector<float>& press, const std::vector<float>& end,
                           const std::vector<float>* music) {
@@ -106,16 +114,26 @@ std::vector<float> render(const std::vector<Event>& events, double seconds, bool
       out[i * kChannels + 1] = s;
     }
   }
+  game::Spectrum spectrum;
+  game::Melody melody;
   std::size_t next = 0;
   for (std::size_t frame = 0; frame < frames; frame += kBlock) {
+    // What the music is doing at this moment, as the picture works it out.
+    // The music of the file starts at `kMusicStart`, so the song's time is
+    // that much behind the file's.
+    const double song_time = static_cast<double>(frame) / kRate - kMusicStart;
+    const SongTime song_now = static_cast<SongTime>(song_time * 1e6);
+    spectrum.update(music != nullptr ? music->data() : nullptr, music != nullptr ? music->size() : 0,
+                    kRate, song_now, static_cast<float>(kBlock) / kRate);
+    melody.update(spectrum);
     const double until = static_cast<double>(frame + kBlock) / kRate;
     while (next < events.size() && events[next].at < until) {
       const Event& e = events[next++];
       const SongTime at = static_cast<SongTime>(e.at * 1e6);
       if (e.down) {
-        keys.press(e.lane, at);
+        keys.press(e.lane, at, melody.tone());
       } else {
-        keys.release(e.lane, e.completed, at);
+        keys.release(e.lane, e.completed, at, melody.tone());
       }
     }
     keys.render(out.data() + frame * kChannels, std::min(kBlock, frames - frame));
